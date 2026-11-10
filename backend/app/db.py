@@ -209,6 +209,204 @@ class Database:
                     '["Engineering", "Technology", "Science"]',
                 ),
             )
+            connection.execute(
+                """INSERT INTO colleges
+                   (id, name, short_name, city, state, domain, status,
+                    campus_spots_json, popular_branches_json)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT (id) DO NOTHING""",
+                (
+                    "33333333-3333-4333-8333-333333333333",
+                    "Indian Institute of Science",
+                    "IISc Bangalore",
+                    "Bengaluru",
+                    "Karnataka",
+                    None,
+                    "verified",
+                    "[]",
+                    "[]",
+                ),
+            )
+            connection.execute(
+                """INSERT INTO colleges
+                   (id, name, short_name, city, state, domain, status,
+                    campus_spots_json, popular_branches_json)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT (id) DO NOTHING""",
+                (
+                    "44444444-4444-4444-8444-444444444444",
+                    "National Institute of Technology Karnataka",
+                    "NITK Surathkal",
+                    "Surathkal",
+                    "Karnataka",
+                    None,
+                    "verified",
+                    "[]",
+                    "[]",
+                ),
+            )
+            connection.execute(
+                """INSERT INTO colleges
+                   (id, name, short_name, city, state, domain, status,
+                    campus_spots_json, popular_branches_json)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT (id) DO NOTHING""",
+                (
+                    "55555555-5555-4555-8555-555555555555",
+                    "Indian Institute of Technology Dharwad",
+                    "IIT Dharwad",
+                    "Dharwad",
+                    "Karnataka",
+                    None,
+                    "verified",
+                    "[]",
+                    "[]",
+                ),
+            )
+            connection.execute(
+                """INSERT INTO colleges
+                   (id, name, short_name, city, state, domain, status,
+                    campus_spots_json, popular_branches_json)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT (id) DO NOTHING""",
+                (
+                    "66666666-6666-4666-8666-666666666666",
+                    "Indian Institute of Technology Bombay",
+                    "IIT Bombay",
+                    "Mumbai",
+                    "Maharashtra",
+                    None,
+                    "verified",
+                    "[]",
+                    "[]",
+                ),
+            )
+            connection.execute(
+                """INSERT INTO colleges
+                   (id, name, short_name, city, state, domain, status,
+                    campus_spots_json, popular_branches_json)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT (id) DO NOTHING""",
+                (
+                    "77777777-7777-4777-8777-777777777777",
+                    "Indian Institute of Technology Delhi",
+                    "IIT Delhi",
+                    "New Delhi",
+                    "Delhi",
+                    None,
+                    "verified",
+                    "[]",
+                    "[]",
+                ),
+            )
+            connection.execute(
+                """INSERT INTO colleges
+                   (id, name, short_name, city, state, domain, status,
+                    campus_spots_json, popular_branches_json)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT (id) DO NOTHING""",
+                (
+                    "88888888-8888-4888-8888-888888888888",
+                    "Ramaiah Institute of Technology",
+                    "MSRIT",
+                    "Bengaluru",
+                    "Karnataka",
+                    None,
+                    "verified",
+                    "[]",
+                    "[]",
+                ),
+            )
+            connection.execute(
+                """INSERT INTO colleges
+                   (id, name, short_name, city, state, domain, status,
+                    campus_spots_json, popular_branches_json)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT (id) DO NOTHING""",
+                (
+                    "99999999-9999-4999-8999-999999999999",
+                    "University Visvesvaraya College of Engineering",
+                    "UVCE",
+                    "Bengaluru",
+                    "Karnataka",
+                    None,
+                    "verified",
+                    "[]",
+                    "[]",
+                ),
+            )
+            connection.execute(
+                """INSERT INTO colleges
+                   (id, name, short_name, city, state, domain, status,
+                    campus_spots_json, popular_branches_json)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT (id) DO NOTHING""",
+                (
+                    "00000000-0000-4000-8000-000000000000",
+                    "PES University",
+                    "PES University",
+                    "Bengaluru",
+                    "Karnataka",
+                    None,
+                    "verified",
+                    "[]",
+                    "[]",
+                ),
+            )
+            connection.execute(
+                """INSERT INTO colleges
+                   (id, name, short_name, city, state, domain, status,
+                    campus_spots_json, popular_branches_json)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT (id) DO NOTHING""",
+                (
+                    "12121212-1212-4121-8121-121212121212",
+                    "Dayananda Sagar College of Engineering",
+                    "DSCE",
+                    "Bengaluru",
+                    "Karnataka",
+                    None,
+                    "verified",
+                    "[]",
+                    "[]",
+                ),
+            )
+            connection.execute(
+                """INSERT INTO colleges
+                   (id, name, short_name, city, state, domain, status,
+                    campus_spots_json, popular_branches_json)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT (id) DO NOTHING""",
+                (
+                    "13131313-1313-4131-8131-131313131313",
+                    "Christ University",
+                    "Christ University",
+                    "Bengaluru",
+                    "Karnataka",
+                    None,
+                    "verified",
+                    "[]",
+                    "[]",
+                ),
+            )
+            connection.execute(
+                """INSERT INTO colleges
+                   (id, name, short_name, city, state, domain, status,
+                    campus_spots_json, popular_branches_json)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT (id) DO NOTHING""",
+                (
+                    "14141414-1414-4141-8141-141414141414",
+                    "KLE Technological University (BVB College)",
+                    "BVB",
+                    "Hubballi",
+                    "Karnataka",
+                    None,
+                    "verified",
+                    "[]",
+                    "[]",
+                ),
+            )
             connection.execute(POSTGRES_HARDENING)
             connection.execute(
                 """INSERT INTO colleges

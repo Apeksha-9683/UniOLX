@@ -184,7 +184,7 @@ def list_colleges(query: str | None = None, settings: BackendSettings = Depends(
         item.update({"shortName": item.pop("short_name"), "campusSpots": json.loads(item.pop("campus_spots_json")), "popularBranches": json.loads(item.pop("popular_branches_json")), "isVerified": item.pop("status") == "verified"})
         if not query or query.casefold() in f"{item['name']} {item['shortName']} {item['city']} {item['state']}".casefold():
             result.append(item)
-    return result
+    return result if not query else result[:10]
 
 @app.get("/api/colleges/{college_id}")
 def get_college(college_id: str, settings: BackendSettings = Depends(get_settings)) -> dict:
