@@ -29,3 +29,7 @@ pydantic>=2.10.0
 # --- Development Only ---
 # python-dotenv loads .env files when running scripts directly
 python-dotenv>=1.0.0
+
+# --- HTTP Client ---
+# HTTPX: HTTP client used for Brevo email sending
+httpx>=0.27.0

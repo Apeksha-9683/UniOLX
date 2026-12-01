@@ -2,7 +2,7 @@ import hashlib
 import json
 import secrets
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException, Query, status
@@ -16,6 +16,7 @@ from backend.app.auth import (
 )
 from backend.app.config import BackendSettings, get_settings
 from backend.app.db import Database
+from backend.app.email_service import send_otp
 from backend.app.rag_service import get_rag_service
 from backend.app.schemas import (
     AuthRequest,
@@ -25,9 +26,11 @@ from backend.app.schemas import (
     ListingUpdate,
     LoginRequest,
     MessageCreate,
+    ResendOtpRequest,
     SearchRequest,
     TradeConfirm,
     TradeCreate,
+    VerifyOtpRequest,
     ProfileUpdate,
 )
 from backend.app.serializers import college_names, frontend_listing
@@ -112,33 +115,129 @@ def health_compatibility(settings: BackendSettings = Depends(get_settings)) -> H
     return health(settings)
 
 
-@app.post("/api/auth/register", response_model=AuthResponse, status_code=201)
-def register(payload: AuthRequest, settings: BackendSettings = Depends(get_settings)) -> AuthResponse:
+def _college_email_allowed(connection: Any, college_id: str, email: str) -> bool:
+    row = connection.execute("SELECT * FROM colleges WHERE id = ?", (college_id,)).fetchone()
+    email_domain = email.split("@", 1)[1].strip().lower() if "@" in email else ""
+    if row is not None and (row.get("domain") or "").strip():
+        college_domain = (row.get("domain") or "").strip().lower()
+        return bool(email_domain) and email_domain.endswith(college_domain)
+    if not any(email_domain.endswith(tld) for tld in (".ac.in", ".edu.in", ".edu")):
+        return False
+    public_domains = ("gmail.com", "yahoo.com", "outlook.com", "hotmail.com", "icloud.com", "proton.me", "proton.com")
+    return email_domain not in public_domains
+
+
+def _send_verification_code(connection: Any, email: str, user_id: str) -> bool:
+    now = datetime.now(UTC)
+    otp = connection.execute("SELECT * FROM otp_codes WHERE user_id = ? ORDER BY last_sent_at DESC LIMIT 1", (user_id,)).fetchone()
+    send_count = otp["send_count"] if otp is not None else 0
+    last_sent_at = datetime.fromisoformat(otp["last_sent_at"]) if otp is not None else None
+    if send_count >= 3 and last_sent_at is not None and now - last_sent_at < timedelta(minutes=10):
+        return False
+    code = f"{secrets.randbelow(1_000_000):06d}"
+    connection.execute(
+        """INSERT INTO otp_codes (id, user_id, code_hash, expires_at, failed_attempts, send_count, last_sent_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)""",
+        (str(uuid.uuid4()), user_id, hashlib.sha256(code.encode()).hexdigest(), (now + timedelta(minutes=10)).isoformat(), 0, send_count + 1, now.isoformat()),
+    )
+    return send_otp(email, code)
+
+
+@app.post("/api/auth/register", status_code=201)
+def register(payload: AuthRequest, settings: BackendSettings = Depends(get_settings)) -> dict:
     database = Database.from_settings()
     user_id = str(uuid.uuid4())
     name = payload.name or payload.email.split("@", 1)[0]
     now = datetime.now(UTC).isoformat()
     with database.connection() as connection:
-        try:
+        email = payload.email.casefold().strip()
+        existing_row = connection.execute("SELECT * FROM users WHERE email = ?", (email,)).fetchone()
+        if existing_row is not None:
+            if existing_row["is_verified"]:
+                raise HTTPException(status_code=409, detail="Email is already registered")
+            user_id = existing_row["id"]
             connection.execute(
-                """INSERT INTO users (id, name, email, password_hash, college_id, branch, created_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
-                (
-                    user_id,
-                    name,
-                    payload.email.casefold(),
-                    hash_password(payload.password),
-                    payload.college_id,
-                    payload.branch,
-                    now,
-                ),
+                "UPDATE users SET name = ?, college_id = ?, branch = ? WHERE id = ?",
+                (name, payload.college_id, payload.branch, user_id),
             )
-        except Exception as exc:
-            if "UNIQUE" in str(exc).upper():
-                raise HTTPException(status_code=409, detail="Email is already registered") from exc
-            raise
-        row = connection.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
-    return AuthResponse(token=create_token(user_id, settings), user=_public_user(dict(row)))
+        else:
+            try:
+                connection.execute(
+                    """INSERT INTO users (id, name, email, password_hash, college_id, branch, is_verified, created_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (
+                        user_id,
+                        name,
+                        email,
+                        hash_password(payload.password),
+                        payload.college_id,
+                        payload.branch,
+                        0,
+                        now,
+                    ),
+                )
+            except Exception as exc:
+                if "UNIQUE" not in str(exc).upper():
+                    raise
+                connection.rollback()
+                existing_row = connection.execute("SELECT * FROM users WHERE email = ?", (email,)).fetchone()
+                if existing_row is None or existing_row["is_verified"]:
+                    raise HTTPException(status_code=409, detail="Email is already registered") from exc
+                user_id = existing_row["id"]
+                connection.execute(
+                    "UPDATE users SET name = ?, college_id = ?, branch = ? WHERE id = ?",
+                    (name, payload.college_id, payload.branch, user_id),
+                )
+        if not _college_email_allowed(connection, payload.college_id, payload.email):
+            raise HTTPException(status_code=400, detail="Email domain is not allowed for this college")
+        sent = _send_verification_code(connection, payload.email, user_id)
+        if not sent:
+            raise HTTPException(status_code=503, detail="Could not send the verification code. Please try again later.")
+    return {"message": "Verification code Sent"}
+
+
+@app.post("/api/auth/verify-otp")
+def verify_otp(payload: VerifyOtpRequest, settings: BackendSettings = Depends(get_settings)) -> AuthResponse:
+    database = Database.from_settings()
+    with database.connection() as connection:
+        row = connection.execute("SELECT * FROM users WHERE email = ?", (payload.email.casefold(),)).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="User not found")
+        if row["is_verified"]:
+            raise HTTPException(status_code=400, detail="Email already verified")
+        otp = connection.execute("SELECT * FROM otp_codes WHERE user_id = ? ORDER BY last_sent_at DESC LIMIT 1", (row["id"],)).fetchone()
+        if otp is None:
+            raise HTTPException(status_code=400, detail="No verification code requested")
+        if datetime.now(UTC) > datetime.fromisoformat(otp["expires_at"]):
+            raise HTTPException(status_code=400, detail="Verification code expired")
+        code_hash = hashlib.sha256(payload.code.encode()).hexdigest()
+        if not hmac_compare(code_hash, otp["code_hash"]):
+            failed_attempts = (otp["failed_attempts"] or 0) + 1
+            connection.execute("UPDATE otp_codes SET failed_attempts = ? WHERE id = ?", (failed_attempts, otp["id"]))
+            if failed_attempts >= 5:
+                raise HTTPException(status_code=429, detail="Too many failed attempts. Please request a new code.")
+            raise HTTPException(status_code=400, detail="Invalid verification code")
+        connection.execute("DELETE FROM otp_codes WHERE id = ?", (otp["id"],))
+        connection.execute("UPDATE users SET is_verified = 1 WHERE id = ?", (row["id"],))
+        user_id = row["id"]
+        token = create_token(user_id, settings)
+        user_row = connection.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+    return AuthResponse(token=token, user=_public_user(dict(user_row)))
+
+
+@app.post("/api/auth/resend-otp")
+def resend_otp(payload: ResendOtpRequest, settings: BackendSettings = Depends(get_settings)) -> dict:
+    database = Database.from_settings()
+    with database.connection() as connection:
+        row = connection.execute("SELECT * FROM users WHERE email = ?", (payload.email.casefold(),)).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="User not found")
+        if row["is_verified"]:
+            raise HTTPException(status_code=400, detail="Email already verified")
+        sent = _send_verification_code(connection, payload.email, row["id"])
+        if not sent:
+            raise HTTPException(status_code=429, detail="Too many verification code requests. Please try again later.")
+    return {"message": "Verification code sent"}
 
 
 @app.post("/api/auth/login", response_model=AuthResponse)
@@ -150,8 +249,9 @@ def login(payload: LoginRequest, settings: BackendSettings = Depends(get_setting
         ).fetchone()
     if row is None or not verify_password(payload.password, row["password_hash"]):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password")
+    if not row["is_verified"]:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail={"message": "Email not verified. Please request a verification code.", "code": "EMAIL_NOT_VERIFIED"})
     return AuthResponse(token=create_token(row["id"], settings), user=_public_user(dict(row)))
-
 
 @app.get("/api/me")
 def me(user: dict = Depends(current_user)) -> dict:
