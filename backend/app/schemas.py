@@ -22,6 +22,15 @@ class AuthResponse(BaseModel):
     user: dict[str, Any]
 
 
+class VerifyOtpRequest(BaseModel):
+    email: str
+    code: str = Field(min_length=6, max_length=6)
+
+
+class ResendOtpRequest(BaseModel):
+    email: str
+
+
 class ListingCreate(BaseModel):
     title: str = Field(min_length=1, max_length=200)
     category: str = Field(min_length=1, max_length=100)

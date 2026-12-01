@@ -21,6 +21,16 @@ CREATE TABLE IF NOT EXISTS users (
     is_verified INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS otp_codes (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    code_hash TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    failed_attempts INTEGER NOT NULL DEFAULT 0,
+    send_count INTEGER NOT NULL DEFAULT 0,
+    last_sent_at TEXT NOT NULL,
+    FOREIGN KEY (user_id) REFERENCES users(id)
+);
 CREATE TABLE IF NOT EXISTS colleges (
     id TEXT PRIMARY KEY, name TEXT NOT NULL, short_name TEXT NOT NULL,
     city TEXT NOT NULL, state TEXT NOT NULL, domain TEXT, status TEXT DEFAULT 'verified',
@@ -434,6 +444,9 @@ class Database:
         try:
             yield wrapped
             connection.commit()
+        except BaseException:
+            connection.rollback()
+            raise
         finally:
             connection.close()
 
