@@ -28,24 +28,6 @@ import {
   School
 } from 'lucide-react';
 
-const PUBLIC_DOMAINS = [
-  'gmail.com',
-  'yahoo.com',
-  'yahoo.co.in',
-  'hotmail.com',
-  'outlook.com',
-  'live.com',
-  'icloud.com',
-  'aol.com',
-  'proton.me',
-  'protonmail.com',
-  'zoho.com',
-  'rediffmail.com',
-  'yandex.com',
-  'mail.com',
-  'gmx.com'
-];
-
 export const RegisterPage: React.FC = () => {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -91,8 +73,8 @@ export const RegisterPage: React.FC = () => {
   // ================= STEP 3 STATE =================
   const [otp, setOtp] = useState<string[]>(['', '', '', '', '', '']);
   const otpRefs = useRef<(HTMLInputElement | null)[]>([]);
-  const [expirySeconds, setExpirySeconds] = useState(60);
-  const [resendCooldown, setResendCooldown] = useState(30);
+  const [expirySeconds, setExpirySeconds] = useState(600);
+  const [resendCooldown, setResendCooldown] = useState(60);
   const [otpError, setOtpError] = useState('');
   const [isVerifying, setIsVerifying] = useState(false);
   const [isVerifiedSuccess, setIsVerifiedSuccess] = useState(false);
@@ -236,32 +218,6 @@ export const RegisterPage: React.FC = () => {
     if (!cleanEmail || !cleanEmail.includes('@')) {
       setEmailError('Please enter a valid email address.');
       valid = false;
-    } else {
-      const parts = cleanEmail.split('@');
-      const domain = parts[1] || '';
-
-      // Block public domains
-      if (PUBLIC_DOMAINS.includes(domain)) {
-        setEmailError(`Public email providers like ${domain} are not allowed. Please use your official college email.`);
-        valid = false;
-      } else if (chosenCollege?.domain) {
-        const expected = chosenCollege.domain.toLowerCase().replace('www.', '');
-        if (!domain.includes(expected)) {
-          setEmailError(`Email domain must match ${chosenCollege.shortName} (@${chosenCollege.domain}).`);
-          valid = false;
-        }
-      } else {
-        // Unlisted / pending college
-        const isEduStyle =
-          domain.endsWith('.ac.in') ||
-          domain.endsWith('.edu.in') ||
-          domain.endsWith('.edu') ||
-          domain.endsWith('.ernet.in');
-        if (!isEduStyle) {
-          setEmailError('Please use your official education email ending in .ac.in, .edu.in, or .edu.');
-          valid = false;
-        }
-      }
     }
 
     if (password.length < 6) {
@@ -303,8 +259,8 @@ export const RegisterPage: React.FC = () => {
       setStep(3);
       showToast('Account created! A 6-digit OTP code has been sent.', 'success');
       // Start timers for Step 3
-      setExpirySeconds(60);
-      setResendCooldown(30);
+      setExpirySeconds(600);
+      setResendCooldown(60);
     } else {
       setEmailError(res.error || 'Failed to create account.');
       showToast(res.error || 'Registration failed', 'error');
@@ -413,11 +369,11 @@ export const RegisterPage: React.FC = () => {
     setOtpError('');
     setOtp(['', '', '', '', '', '']);
     otpRefs.current[0]?.focus();
-    setResendCooldown(30);
-    setExpirySeconds(60);
+    setResendCooldown(60);
+    setExpirySeconds(600);
 
     const res = await resendOtp(email);
-    showToast(res.message, 'success');
+    showToast(res.message, res.success ? 'success' : 'error');
   };
 
   return (
@@ -876,26 +832,6 @@ export const RegisterPage: React.FC = () => {
                 We sent a 6-digit confirmation code to{' '}
                 <span className="font-bold text-[#1F1A17]">{email || 'your college email'}</span>
               </p>
-            </div>
-
-            {/* Testing Demo Hint */}
-            <div className="p-3 rounded-2xl bg-gradient-to-r from-[#FFF8EC] to-[#FFF3C4] border border-[#FFD966] text-xs flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Sparkles className="w-4 h-4 text-[#FF7A1A] shrink-0" />
-                <span className="text-[#8C6500]">
-                  Mock Testing Code: <strong className="font-black text-[#1F1A17]">123456</strong>
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setOtp(['1', '2', '3', '4', '5', '6']);
-                  setOtpError('');
-                }}
-                className="px-2.5 py-1 rounded-full bg-[#FF7A1A] text-white text-[11px] font-bold hover:bg-[#E86707] transition-all cursor-pointer shadow-2xs"
-              >
-                Quick Fill
-              </button>
             </div>
 
             {/* OTP Input Boxes */}

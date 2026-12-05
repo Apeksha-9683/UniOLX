@@ -21,6 +21,8 @@ import { mockNotifications } from '../data/notifications';
 import {
   backendLogin,
   backendRegister,
+  backendVerifyOtp,
+  backendResendOtp,
   isBackendConfigured,
   searchWithBackend
 } from './backend';
@@ -111,7 +113,11 @@ export async function getCollegeById(id: string): Promise<College | null> {
  * Returns up to 8 matched colleges.
  */
 export async function searchColleges(query: string): Promise<College[]> {
-  if (isBackendConfigured()) return backend.backendRequest<College[]>(`/api/colleges?query=${encodeURIComponent(query)}`);
+  if (isBackendConfigured()) {
+    const q = (query || '').trim();
+    if (q.length < 2) return [];
+    return backend.backendRequest<College[]>(`/api/colleges?query=${encodeURIComponent(q)}`);
+  }
   await delay(120);
   const q = (query || '').trim().toLowerCase();
   if (!q || q.length < 2) {
@@ -245,7 +251,7 @@ const PUBLIC_EMAIL_DOMAINS = [
 export async function login(
   arg1: { email: string; password: string } | string,
   arg2?: string
-): Promise<{ success: boolean; user?: User; error?: string }> {
+): Promise<{ success: boolean; user?: User; error?: string; code?: string }> {
   if (isBackendConfigured()) {
     try {
       const result = await backendLogin(
@@ -261,6 +267,14 @@ export async function login(
       const password = typeof arg1 === 'object' ? arg1.password : arg2 || '';
       if (email === DEMO_EMAIL && password === DEMO_PASSWORD) {
         return { success: true, user: signInDemoUser() };
+      }
+      const err = error as Error & { code?: string };
+      if (err?.code === 'EMAIL_NOT_VERIFIED') {
+        return {
+          success: false,
+          error: err.message || 'Email not verified. Please request a verification code.',
+          code: 'EMAIL_NOT_VERIFIED'
+        };
       }
       return { success: false, error: error instanceof Error ? error.message : 'Login failed' };
     }
@@ -354,7 +368,7 @@ export async function registerUser(data: {
   email: string;
   password: string;
   branch?: string;
-}): Promise<{ success: boolean; user?: User; error?: string }> {
+}): Promise<{ success: boolean; user?: User; error?: string; message?: string }> {
   if (isBackendConfigured()) {
     try {
       const result = await backendRegister({
@@ -364,10 +378,7 @@ export async function registerUser(data: {
         collegeId: data.collegeId,
         branch: data.branch
       });
-      memoryUser = result.user;
-      localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(result.user));
-      localStorage.setItem(TOKEN_STORAGE_KEY, result.token);
-      return { success: true, user: result.user };
+      return { success: true, message: result.message };
     } catch (error) {
       return {
         success: false,
@@ -466,11 +477,14 @@ export async function verifyOtp(
   arg2?: string
 ): Promise<{ success: boolean; user?: User; error?: string }> {
   if (isBackendConfigured()) {
+    const email = typeof arg1 === 'object' ? arg1.email || '' : arg1;
+    const code = typeof arg1 === 'object' ? arg1.code : arg2 || '';
     try {
-      const user = await backend.getBackendUser();
-      memoryUser = user;
-      localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(user));
-      return { success: true, user };
+      const result = await backendVerifyOtp(email, code);
+      memoryUser = result.user;
+      localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(result.user));
+      localStorage.setItem(TOKEN_STORAGE_KEY, result.token);
+      return { success: true, user: result.user };
     } catch (error) {
       return {
         success: false,
@@ -520,6 +534,14 @@ export async function verifyOtp(
 export const verifyEmailOtp = verifyOtp;
 
 export async function resendVerificationOtp(email: string): Promise<{ success: boolean; message: string }> {
+  if (isBackendConfigured()) {
+    try {
+      const result = await backendResendOtp(email);
+      return { success: true, message: result.message };
+    } catch (error) {
+      return { success: false, message: error instanceof Error ? error.message : 'Failed to resend verification code' };
+    }
+  }
   await delay(100);
   return {
     success: true,

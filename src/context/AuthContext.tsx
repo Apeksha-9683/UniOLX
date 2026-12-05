@@ -22,14 +22,14 @@ interface AuthContextType {
   login: (
     arg1: { email: string; password: string } | string,
     arg2?: string
-  ) => Promise<{ success: boolean; user?: User; error?: string }>;
+  ) => Promise<{ success: boolean; user?: User; error?: string; code?: string }>;
   register: (data: {
     collegeId: string;
     name: string;
     email: string;
     password: string;
     branch?: string;
-  }) => Promise<{ success: boolean; user?: User; error?: string }>;
+  }) => Promise<{ success: boolean; user?: User; error?: string; message?: string }>;
   verifyOtp: (
     arg1: { email?: string; code: string } | string,
     arg2?: string
@@ -102,7 +102,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (col) setSelectedCollege(col);
       return { success: true, user: res.user };
     }
-    return { success: false, error: res.error || 'Failed to sign in' };
+    return { success: false, error: res.error || 'Failed to sign in', code: res.code };
   };
 
   const handleRegister = async (data: {
@@ -113,11 +113,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     branch?: string;
   }) => {
     const res = await registerUser(data);
-    if (res.success && res.user) {
-      setUser(res.user);
+    if (res.success) {
       setPendingEmail(data.email);
-      const col = await getCollegeById(data.collegeId);
-      if (col) setSelectedCollege(col);
+      if (res.user) {
+        setUser(res.user);
+        const col = await getCollegeById(data.collegeId);
+        if (col) setSelectedCollege(col);
+      }
       return { success: true, user: res.user };
     }
     return { success: false, error: res.error || 'Failed to create account' };

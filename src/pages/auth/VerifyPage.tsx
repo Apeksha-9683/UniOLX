@@ -27,9 +27,9 @@ export const VerifyPage: React.FC = () => {
   const inputRefs = useRef<(HTMLInputElement | null)[]>([]);
 
   // Timer: 10 minutes countdown (600 seconds)
-  const [expirySeconds, setExpirySeconds] = useState(582); // 09:42 default
-  // Resend cooldown (30 seconds)
-  const [resendCooldown, setResendCooldown] = useState(30);
+  const [expirySeconds, setExpirySeconds] = useState(600); // 10:00 default
+  // Resend cooldown (60 seconds)
+  const [resendCooldown, setResendCooldown] = useState(60);
 
   const [errorMessage, setErrorMessage] = useState('');
   const [isVerifying, setIsVerifying] = useState(false);
@@ -119,13 +119,6 @@ export const VerifyPage: React.FC = () => {
     setIsVerifying(true);
     setErrorMessage('');
 
-    // If code is 000000, simulate invalid code error state
-    if (codeToVerify === '000000') {
-      setIsVerifying(false);
-      setErrorMessage('Invalid verification code. Please check your inbox or try demo code 123456.');
-      return;
-    }
-
     const res = await verifyOtp(codeToVerify);
     setIsVerifying(false);
 
@@ -136,7 +129,7 @@ export const VerifyPage: React.FC = () => {
         navigate('/');
       }, 1600);
     } else {
-      setErrorMessage(res.error || 'Invalid verification code. Please try demo code 123456.');
+      setErrorMessage(res.error || 'Invalid verification code. Please try again.');
     }
   };
 
@@ -152,17 +145,14 @@ export const VerifyPage: React.FC = () => {
 
   const handleResend = async () => {
     if (resendCooldown > 0) return;
-    setResendCooldown(30);
+    setResendCooldown(60);
     setErrorMessage('');
-    const res = await resendOtp();
-    showToast(res.message, 'info');
-  };
+    setOtp(['', '', '', '', '', '']);
+    otpRefs.current[0]?.focus();
+    setExpirySeconds(600);
 
-  const handleDemoFill = () => {
-    const demo = ['1', '2', '3', '4', '5', '6'];
-    setOtp(demo);
-    setErrorMessage('');
-    inputRefs.current[5]?.focus();
+    const res = await resendOtp();
+    showToast(res.message, res.success ? 'success' : 'error');
   };
 
   // SUCCESS STATE
@@ -253,12 +243,13 @@ export const VerifyPage: React.FC = () => {
           <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#FFF8EC] border border-[#EFE6D8] text-xs font-bold text-[#FF7A1A]">
             <span>{targetEmail}</span>
           </div>
+          <p className="text-[11px] font-semibold text-[#8C827A]">Enter the code we emailed you, or request a new one</p>
         </div>
 
         {/* Countdown Expire Pill */}
         <div className="flex items-center justify-center gap-1.5 text-xs font-semibold text-[#8C6500] bg-[#FFF8E1] py-1.5 px-3 rounded-full border border-[#FFE082] max-w-fit mx-auto">
           <Clock className="w-3.5 h-3.5 text-[#FF7A1A]" />
-          <span>Code expires in {formatExpiry(expirySeconds)}</span>
+          <span>{expirySeconds > 0 ? `Code expires in ${formatExpiry(expirySeconds)}` : 'Code expired, request a new one'}</span>
         </div>
 
         {/* 6 OTP Input Boxes */}
@@ -310,14 +301,6 @@ export const VerifyPage: React.FC = () => {
               Verify Code & Continue
             </Button>
 
-            {/* Quick Demo Fill Helper */}
-            <button
-              type="button"
-              onClick={handleDemoFill}
-              className="text-[11px] font-bold text-[#8C6500] hover:text-[#5C4300] bg-[#FFF9EE] hover:bg-[#FFEECB] px-3 py-1 rounded-full border border-[#FFD966] transition-colors cursor-pointer"
-            >
-              ⚡ Fast Demo: Fill Code 123456
-            </button>
           </div>
         </form>
 

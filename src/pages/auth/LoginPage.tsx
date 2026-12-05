@@ -23,7 +23,7 @@ import {
 
 export const LoginPage: React.FC = () => {
   const navigate = useNavigate();
-  const { login, user } = useAuth();
+  const { login, user, setPendingEmail } = useAuth();
   const { showToast } = useToast();
 
   const [email, setEmail] = useState('aarav.sharma.cs22@rvce.edu.in');
@@ -60,6 +60,10 @@ export const LoginPage: React.FC = () => {
     } else {
       setError(res.error || 'Invalid credentials or college domain.');
       showToast(res.error || 'Failed to sign in', 'error');
+      if (res.code === 'EMAIL_NOT_VERIFIED') {
+        setPendingEmail(email);
+        navigate(`/verify?email=${encodeURIComponent(email)}`);
+      }
     }
   };
 

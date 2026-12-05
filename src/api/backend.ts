@@ -25,7 +25,12 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   });
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
-    throw new Error(body.detail || `Backend request failed (${response.status})`);
+    const detail = body?.detail;
+    const message = typeof detail === 'string' ? detail : detail?.message || `Backend request failed (${response.status})`;
+    const error = new Error(message) as Error & { status?: number; code?: string };
+    error.status = response.status;
+    error.code = detail && typeof detail === 'object' ? detail.code : undefined;
+    throw error;
   }
   if (response.status === 204) return undefined as T;
   return response.json() as Promise<T>;
@@ -85,8 +90,8 @@ export async function backendRegister(payload: {
   password: string;
   collegeId: string;
   branch?: string;
-}): Promise<{ token: string; user: User }> {
-  const result = await request<{ token: string; user: User }>('/api/auth/register', {
+}): Promise<{ message: string }> {
+  const result = await backendRequest<{ message: string }>('/api/auth/register', {
     method: 'POST',
     body: JSON.stringify({
       name: payload.name,
@@ -96,7 +101,23 @@ export async function backendRegister(payload: {
       branch: payload.branch
     })
   });
-  return { ...result, user: normalizeUser(result.user) };
+  return result;
+}
+
+export async function backendVerifyOtp(email: string, code: string): Promise<{ token: string; user: User }> {
+  const result = await backendRequest<{ token: string; user: User }>('/api/auth/verify-otp', {
+    method: 'POST',
+    body: JSON.stringify({ email, code })
+  });
+  return result;
+}
+
+export async function backendResendOtp(email: string): Promise<{ message: string }> {
+  const result = await backendRequest<{ message: string }>('/api/auth/resend-otp', {
+    method: 'POST',
+    body: JSON.stringify({ email })
+  });
+  return result;
 }
 
 export async function backendRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
