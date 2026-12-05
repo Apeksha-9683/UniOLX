@@ -20,7 +20,7 @@ export const VerifyPage: React.FC = () => {
   const { verifyOtp, resendOtp, pendingEmail, user, selectedCollege } = useAuth();
   const { showToast } = useToast();
 
-  const targetEmail = searchParams.get('email') || pendingEmail || user?.email || 'aarav.sharma.cs22@rvce.edu.in';
+  const targetEmail = searchParams.get('email') || pendingEmail || user?.email || 'student@college.edu.in';
 
   // 6 OTP digits
   const [otp, setOtp] = useState<string[]>(['', '', '', '', '', '']);
@@ -148,7 +148,7 @@ export const VerifyPage: React.FC = () => {
     setResendCooldown(60);
     setErrorMessage('');
     setOtp(['', '', '', '', '', '']);
-    otpRefs.current[0]?.focus();
+    inputRefs.current[0]?.focus();
     setExpirySeconds(600);
 
     const res = await resendOtp();

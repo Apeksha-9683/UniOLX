@@ -8,7 +8,7 @@ import httpx
 import pytest
 from fastapi import HTTPException
 
-from backend.app import email_service, main as backend_main
+from backend.app import email_service, main as backend_main, remove_demo_user
 from backend.app.config import BackendSettings
 from backend.app.schemas import AuthRequest, LoginRequest, ResendOtpRequest, VerifyOtpRequest
 
@@ -137,6 +137,9 @@ class FakeConnection:
                 user["name"] = params[0]
                 user["college_id"] = params[1]
                 user["branch"] = params[2]
+            return FakeResult()
+        if "DELETE FROM USERS" in sql_upper:
+            self.users = [user for user in self.users if user["id"] != params[0]]
             return FakeResult()
         if "SELECT * FROM COLLEGES" in sql_upper:
             for college in self.colleges:
@@ -366,3 +369,92 @@ def test_send_otp_payload_uses_brevo_fields(settings, monkeypatch):
     assert "from" not in payload
     assert "html" not in payload
     assert "text" not in payload
+
+
+DEMO_EMAIL = "aarav.sharma.cs22@rvce.edu.in"
+
+
+def _demo_user_record(user_id: str = "demo-user-aarav", email: str = DEMO_EMAIL, is_verified: int = 0) -> dict:
+    return {
+        "id": user_id,
+        "name": "Aarav Sharma",
+        "email": email,
+        "password_hash": "salt$hash",
+        "college_id": "11111111-1111-4111-8111-111111111111",
+        "branch": "Computer Science",
+        "is_verified": is_verified,
+        "created_at": "2026-01-01T00:00:00+00:00",
+    }
+
+
+def test_remove_demo_user_dry_run_deletes_nothing(db, settings, monkeypatch):
+    monkeypatch.setattr(remove_demo_user, "Database", FakeDatabase)
+    demo_user = _demo_user_record()
+    db.conn.users.append(demo_user)
+    db.conn.otp_codes[demo_user["id"]] = {
+        "id": "otp-demo-1",
+        "user_id": demo_user["id"],
+        "code_hash": "hash",
+        "expires_at": "2026-01-01T00:00:00+00:00",
+        "failed_attempts": 0,
+        "send_count": 1,
+        "last_sent_at": "2026-01-01T00:00:00+00:00",
+    }
+
+    state = remove_demo_user.dry_run(DEMO_EMAIL)
+
+    assert state["status"] == "found"
+    assert state["id"] == "demo-user-aarav"
+    assert state["email"] == DEMO_EMAIL
+    assert state["is_verified"] is False
+    assert state["stats"]["otp_codes"] == 1
+    assert demo_user["id"] in db.conn.otp_codes
+    assert any(user["id"] == "demo-user-aarav" for user in db.conn.users)
+
+
+def test_remove_demo_user_confirm_deletes_only_target_user(db, settings, monkeypatch):
+    monkeypatch.setattr(remove_demo_user, "Database", FakeDatabase)
+    demo_user = _demo_user_record()
+    db.conn.users.append(demo_user)
+    db.conn.users.append(_demo_user_record(user_id="usr_real_002", email="real.student@rvce.edu.in"))
+    db.conn.otp_codes[demo_user["id"]] = {
+        "id": "otp-demo-1",
+        "user_id": demo_user["id"],
+        "code_hash": "hash",
+        "expires_at": "2026-01-01T00:00:00+00:00",
+        "failed_attempts": 0,
+        "send_count": 1,
+        "last_sent_at": "2026-01-01T00:00:00+00:00",
+    }
+
+    state = remove_demo_user.confirm_delete(DEMO_EMAIL)
+
+    assert state["status"] == "deleted"
+    assert not any(user["id"] == "demo-user-aarav" for user in db.conn.users)
+    assert any(user["id"] == "usr_real_002" for user in db.conn.users)
+    assert demo_user["id"] not in db.conn.otp_codes
+
+
+def test_remove_demo_user_blocks_dependent_on_other_user(db, settings, monkeypatch):
+    monkeypatch.setattr(remove_demo_user, "Database", FakeDatabase)
+    demo_user = _demo_user_record()
+    db.conn.users.append(demo_user)
+    db.conn.users.append(_demo_user_record(user_id="usr_real_002", email="real.student@rvce.edu.in"))
+
+    original_execute = FakeConnection.execute
+
+    def fake_execute(self, sql, params=()):
+        sql_upper = sql.upper()
+        if "SELECT * FROM TRADES" in sql_upper:
+            return FakeResult([
+                {"id": "trd_999", "buyer_id": demo_user["id"], "seller_id": "usr_real_002", "price": 100},
+            ])
+        return original_execute(self, sql, params)
+
+    monkeypatch.setattr(FakeConnection, "execute", fake_execute)
+
+    state = remove_demo_user.confirm_delete(DEMO_EMAIL)
+
+    assert state["status"] == "blocked"
+    assert state["blocking"]
+    assert any(user["id"] == "demo-user-aarav" for user in db.conn.users)
