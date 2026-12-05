@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { getColleges, requestNewCollege } from '../../api';
+import { searchColleges, requestNewCollege } from '../../api';
 import { College } from '../../types';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../components/ui/Toast';
@@ -31,8 +31,12 @@ export const CollegeSelectPage: React.FC = () => {
   const { showToast } = useToast();
 
   const [colleges, setColleges] = useState<College[]>([]);
+  const [isSearching, setIsSearching] = useState(false);
+  const [searchError, setSearchError] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
-  const [selectedId, setSelectedId] = useState<string>('rvce');
+  const [debouncedQuery, setDebouncedQuery] = useState('');
+  const [retryNonce, setRetryNonce] = useState(0);
+  const [selectedId, setSelectedId] = useState<string>(selectedCollege?.id || 'rvce');
   const [isRequestModalOpen, setIsRequestModalOpen] = useState(false);
 
   // College request form state
@@ -42,26 +46,34 @@ export const CollegeSelectPage: React.FC = () => {
   const [reqEmail, setReqEmail] = useState('');
   const [isSubmittingReq, setIsSubmittingReq] = useState(false);
 
+  // Debounced backend college search (300ms, minimum 2 characters)
   useEffect(() => {
-    getColleges().then((data) => {
-      setColleges(data);
-      if (selectedCollege) {
-        setSelectedId(selectedCollege.id);
-      } else if (data.length > 0) {
-        setSelectedId(data[0].id);
+    const timer = setTimeout(async () => {
+      const q = debouncedQuery.trim();
+      if (q.length < 2) {
+        setColleges([]);
+        setIsSearching(false);
+        setSearchError('');
+        return;
       }
-    });
-  }, [selectedCollege]);
+      setIsSearching(true);
+      try {
+        const results = await searchColleges(q);
+        setColleges(results);
+        setIsSearching(false);
+        setSearchError('');
+      } catch {
+        setSearchError('Failed to load colleges. Please try again.');
+        setIsSearching(false);
+      }
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [debouncedQuery, retryNonce]);
 
-  const filteredColleges = colleges.filter((c) => {
-    const q = searchTerm.toLowerCase().trim();
-    return (
-      c.name.toLowerCase().includes(q) ||
-      c.shortName.toLowerCase().includes(q) ||
-      c.city.toLowerCase().includes(q) ||
-      (c.domain && c.domain.toLowerCase().includes(q))
-    );
-  });
+  const handleSearchChange = (value: string) => {
+    setSearchTerm(value);
+    setDebouncedQuery(value);
+  };
 
   const handleSelect = (college: College) => {
     setSelectedId(college.id);
@@ -70,6 +82,7 @@ export const CollegeSelectPage: React.FC = () => {
 
   const handleContinue = () => {
     const chosen = colleges.find((c) => c.id === selectedId) || colleges[0];
+    if (!chosen) return;
     setSelectedCollege(chosen);
     navigate(`/register?college=${chosen.id}`);
   };
@@ -130,7 +143,7 @@ export const CollegeSelectPage: React.FC = () => {
           <input
             type="text"
             value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
+            onChange={(e) => handleSearchChange(e.target.value)}
             placeholder="Search your college by name, short code (e.g. RVCE, IITB), or city..."
             className="w-full pl-13 pr-5 py-4 bg-white border-2 border-[#EFE6D8] rounded-3xl text-sm sm:text-base font-medium text-[#1F1A17] placeholder-[#A4998E] focus:outline-none focus:border-[#FF7A1A] focus:ring-4 focus:ring-[#FF7A1A]/10 transition-all"
           />
@@ -138,9 +151,18 @@ export const CollegeSelectPage: React.FC = () => {
       </div>
 
       {/* Grid of College Cards */}
-      {filteredColleges.length > 0 ? (
+      {isSearching && colleges.length === 0 ? (
+        <div className="bg-white rounded-3xl p-8 sm:p-12 border-2 border-[#EFE6D8] text-center max-w-lg mx-auto space-y-4">
+          <div className="w-16 h-16 rounded-3xl bg-[#FFF3C4] text-[#FF7A1A] flex items-center justify-center mx-auto">
+            <School className="w-8 h-8" />
+          </div>
+          <div className="space-y-1">
+            <h3 className="text-xl font-bold text-[#1F1A17]">Searching colleges...</h3>
+          </div>
+        </div>
+      ) : colleges.length > 0 ? (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-          {filteredColleges.map((college) => {
+          {colleges.map((college) => {
             const isSelected = selectedId === college.id;
             return (
               <div
@@ -199,7 +221,26 @@ export const CollegeSelectPage: React.FC = () => {
             );
           })}
         </div>
-      ) : (
+      ) : searchError ? (
+        /* Error state */
+        <div className="bg-white rounded-3xl p-8 sm:p-12 border-2 border-dashed border-[#EFE6D8] text-center max-w-lg mx-auto space-y-4">
+          <div className="w-16 h-16 rounded-3xl bg-[#FFF3C4] text-[#FF7A1A] flex items-center justify-center mx-auto">
+            <School className="w-8 h-8" />
+          </div>
+          <div className="space-y-1">
+            <h3 className="text-xl font-bold text-[#1F1A17]">Failed to load colleges</h3>
+            <p className="text-xs sm:text-sm text-[#6B625A]">{searchError}</p>
+          </div>
+          <Button
+            variant="yellow"
+            size="md"
+            icon={<Building2 className="w-4 h-4 text-[#FF7A1A]" />}
+            onClick={() => setRetryNonce((n) => n + 1)}
+          >
+            Try again
+          </Button>
+        </div>
+      ) : searchTerm.trim().length >= 2 ? (
         /* No college found state */
         <div className="bg-white rounded-3xl p-8 sm:p-12 border-2 border-dashed border-[#EFE6D8] text-center max-w-lg mx-auto space-y-4">
           <div className="w-16 h-16 rounded-3xl bg-[#FFF3C4] text-[#FF7A1A] flex items-center justify-center mx-auto">
@@ -220,7 +261,7 @@ export const CollegeSelectPage: React.FC = () => {
             Request Your College
           </Button>
         </div>
-      )}
+      ) : null}
 
       {/* Sticky Bottom Action Bar with Continue Button */}
       <div className="bg-white/90 backdrop-blur-md p-4 sm:p-5 rounded-3xl border-2 border-[#EFE6D8] shadow-lg shadow-[#FFC72C]/10 flex flex-col sm:flex-row items-center justify-between gap-4 max-w-4xl mx-auto">
