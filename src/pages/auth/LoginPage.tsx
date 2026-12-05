@@ -10,7 +10,6 @@ import {
   Lock,
   ArrowRight,
   ShieldCheck,
-  Sparkles,
   HelpCircle,
   KeyRound,
   CheckCircle2
@@ -26,8 +25,8 @@ export const LoginPage: React.FC = () => {
   const { login, user, setPendingEmail } = useAuth();
   const { showToast } = useToast();
 
-  const [email, setEmail] = useState('aarav.sharma.cs22@rvce.edu.in');
-  const [password, setPassword] = useState('campus2026!');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState('');
 
@@ -67,13 +66,6 @@ export const LoginPage: React.FC = () => {
     }
   };
 
-  const handleDemoFill = () => {
-    setEmail('aarav.sharma.cs22@rvce.edu.in');
-    setPassword('campus2026!');
-    setError('');
-    showToast('Filled verified student demo credentials (RVCE)', 'info');
-  };
-
   const handleResetSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!resetEmail.trim()) {
@@ -108,24 +100,6 @@ export const LoginPage: React.FC = () => {
           </p>
         </div>
 
-        {/* Demo Fast Fill Button */}
-        <div className="p-3.5 rounded-2xl bg-gradient-to-r from-[#FFF8EC] to-[#FFF3C4] border border-[#FFD966] flex items-center justify-between gap-3 text-xs">
-          <div className="flex items-center gap-2">
-            <Sparkles className="w-4 h-4 text-[#FF7A1A] shrink-0" />
-            <div className="text-left">
-              <span className="font-bold text-[#1F1A17] block">Demo Account</span>
-              <span className="text-[11px] text-[#8C6500]">Aarav Sharma · RVCE Bengaluru</span>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={handleDemoFill}
-            className="px-3 py-1.5 rounded-full bg-[#FF7A1A] text-white font-bold text-xs hover:bg-[#E86707] transition-all cursor-pointer shadow-xs"
-          >
-            Auto Fill
-          </button>
-        </div>
-
         {/* Error banner */}
         {error && (
           <div className="p-3 rounded-2xl bg-[#FDE8E8] border border-[#F8B4B4] text-xs text-[#9B1C1C]">
@@ -138,11 +112,11 @@ export const LoginPage: React.FC = () => {
           <Input
             label="College Institutional Email"
             type="email"
-            placeholder="e.g. aarav.sharma.cs22@rvce.edu.in"
+            placeholder="e.g. student@college.edu.in"
             icon={<Mail className="w-4 h-4" />}
             value={email}
             onChange={(e) => setEmail(e.target.value)}
-            helperText="Supports RVCE, BMSCE, IISc, NITK, IIT and other partner domains"
+            helperText="Use your official college email"
             required
           />
 
@@ -225,7 +199,7 @@ export const LoginPage: React.FC = () => {
             <Input
               label="Registered College Email"
               type="email"
-              placeholder="e.g. aarav.sharma.cs22@rvce.edu.in"
+              placeholder="e.g. student@college.edu.in"
               icon={<Mail className="w-4 h-4" />}
               value={resetEmail}
               onChange={(e) => setResetEmail(e.target.value)}

@@ -257,11 +257,11 @@ export const SellPage: React.FC = () => {
     campusPickupSpot: customSpot.trim() || pickupSpot,
     seller: {
       id: user?.id || 'usr_preview',
-      name: user?.name || 'Aarav Sharma',
+      name: user?.name || 'Student Seller',
       collegeId: activeCollege?.id || 'rvce',
       collegeName: activeCollege?.shortName || 'RVCE',
       branch: user?.branch || 'CSE 6th Sem',
-      avatar: user?.avatar || 'https://api.dicebear.com/7.x/bottts/svg?seed=Aarav&backgroundColor=ffc72c',
+      avatar: user?.avatar || 'https://api.dicebear.com/7.x/bottts/svg?seed=student&backgroundColor=ffc72c',
       isVerified: true,
       rating: 4.9,
       totalReviews: 18,

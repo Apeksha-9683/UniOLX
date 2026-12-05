@@ -194,7 +194,7 @@ export async function getCurrentUser(): Promise<User | null> {
     try {
       return await backend.getBackendUser();
     } catch {
-      return memoryUser && memoryUser.email.toLowerCase() === DEMO_EMAIL ? { ...memoryUser } : null;
+      return memoryUser ? { ...memoryUser } : null;
     }
   }
   await delay(40);
@@ -214,16 +214,6 @@ export async function updateCurrentUser(patch: Partial<User>): Promise<User> {
     // ignore
   }
   return { ...memoryUser };
-}
-
-const DEMO_EMAIL = 'aarav.sharma.cs22@rvce.edu.in';
-const DEMO_PASSWORD = 'campus2026!';
-
-function signInDemoUser(): User {
-  memoryUser = { ...currentUser };
-  localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(memoryUser));
-  localStorage.setItem(TOKEN_STORAGE_KEY, `mock_token_${Date.now()}`);
-  return memoryUser;
 }
 
 const PUBLIC_EMAIL_DOMAINS = [
@@ -263,11 +253,6 @@ export async function login(
       localStorage.setItem(TOKEN_STORAGE_KEY, result.token);
       return { success: true, user: result.user };
     } catch (error) {
-      const email = (typeof arg1 === 'object' ? arg1.email : arg1 || '').trim().toLowerCase();
-      const password = typeof arg1 === 'object' ? arg1.password : arg2 || '';
-      if (email === DEMO_EMAIL && password === DEMO_PASSWORD) {
-        return { success: true, user: signInDemoUser() };
-      }
       const err = error as Error & { code?: string };
       if (err?.code === 'EMAIL_NOT_VERIFIED') {
         return {
@@ -306,11 +291,6 @@ export async function login(
   const matchedCollege =
     memoryColleges.find((c) => c.domain && domain.includes(c.domain.replace('www.', ''))) ||
     memoryColleges[0];
-
-  // If logging in with demo user Aarav
-  if (cleanEmail === DEMO_EMAIL) {
-    return { success: true, user: signInDemoUser() };
-  }
 
   // If there is an existing registered user in localStorage with this email
   const existingRaw = localStorage.getItem(AUTH_STORAGE_KEY);

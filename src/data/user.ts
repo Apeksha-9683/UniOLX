@@ -2,8 +2,8 @@ import { User } from '../types';
 
 export const currentUser: User = {
   id: 'usr_rvce_001',
-  name: 'Aarav Sharma',
-  email: 'aarav.sharma.cs22@rvce.edu.in',
+  name: 'Student',
+  email: 'student@rvce.edu.in',
   collegeId: 'rvce',
   collegeName: 'RV College of Engineering',
   collegeShortName: 'RVCE',
@@ -11,7 +11,7 @@ export const currentUser: User = {
   year: 3,
   semester: 6,
   hostel: 'Cauvery Hostel, Room 314 (Block B)',
-  avatar: 'https://api.dicebear.com/7.x/bottts/svg?seed=Aarav&backgroundColor=ffc72c',
+  avatar: 'https://api.dicebear.com/7.x/bottts/svg?seed=student&backgroundColor=ffc72c',
   isVerified: true,
   rating: 4.9,
   totalReviews: 18,
