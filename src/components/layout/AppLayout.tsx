@@ -15,7 +15,13 @@ import {
   Compass,
   KeyRound
 } from 'lucide-react';
-import { getNotifications, getColleges } from '../../api';
+import {
+  getNotifications,
+  getColleges,
+  getConversations,
+  isBackendConfigured,
+  NOTIFICATIONS_CHANGED_EVENT
+} from '../../api';
 import { User, NotificationItem, College } from '../../types';
 import { useAuth } from '../../context/AuthContext';
 import { CollegeSelectorModal } from '../ui/CollegeSelectorModal';
@@ -40,9 +46,36 @@ export const AppLayout: React.FC = () => {
   const isMobileChatActive =
     (isMessagesPage && (Boolean(searchParams.get('conv')) || Boolean(searchParams.get('listingId')))) || isSearchPage;
 
+  const [unreadChatCount, setUnreadChatCount] = useState(0);
+
+  // Bell and Messages badge come from real data. They refresh when you move to another page, when the
+  // Notifications page changes something, and (real server only) every 15 seconds while the tab is visible.
   useEffect(() => {
-    getNotifications().then(setNotifications);
-  }, []);
+    let cancelled = false;
+    const refresh = () => {
+      if (document.hidden) return;
+      getNotifications()
+        .then((list) => {
+          if (!cancelled) setNotifications(list);
+        })
+        .catch(() => {});
+      getConversations()
+        .then((list) => {
+          if (!cancelled) setUnreadChatCount(list.reduce((sum, c) => sum + (c.unreadCount || 0), 0));
+        })
+        .catch(() => {});
+    };
+    refresh();
+    window.addEventListener(NOTIFICATIONS_CHANGED_EVENT, refresh);
+    document.addEventListener('visibilitychange', refresh);
+    const timer = isBackendConfigured() ? setInterval(refresh, 15000) : undefined;
+    return () => {
+      cancelled = true;
+      window.removeEventListener(NOTIFICATIONS_CHANGED_EVENT, refresh);
+      document.removeEventListener('visibilitychange', refresh);
+      if (timer) clearInterval(timer);
+    };
+  }, [location.pathname]);
 
   const unreadNotifsCount = notifications.filter((n) => !n.read).length;
 
@@ -53,7 +86,7 @@ export const AppLayout: React.FC = () => {
   const navLinks = [
     { label: 'Home', path: '/' },
     { label: 'Categories', path: '/categories' },
-    { label: 'Messages', path: '/messages', badge: '1' },
+    { label: 'Messages', path: '/messages', badge: unreadChatCount > 0 ? String(unreadChatCount) : undefined },
     { label: 'My Orders', path: '/orders' }
   ];
 

@@ -1,4 +1,5 @@
 import hashlib
+import hmac
 import json
 import secrets
 import uuid
@@ -379,6 +380,175 @@ def rag_ingest(user: dict = Depends(current_user)) -> dict[str, int]:
         raise HTTPException(status_code=503, detail=f"RAG ingestion failed: {exc}") from exc
 
 
+# ---------------------------------------------------------------------------
+# Notifications and trade cards inside the chat
+# ---------------------------------------------------------------------------
+# A notification is one row in the `notifications` table, shown in the bell and on the Notifications page.
+# A trade card is a special row in `messages` (kind = trade_started / trade_completed / trade_cancelled)
+# that the chat page draws as a card instead of a speech bubble. Ordinary messages have kind = 'text'.
+def _notify(
+    connection: Any, user_id: str, title: str, message: str, kind: str, link: str, merge_unread: bool = False
+) -> None:
+    """Add a notification. With merge_unread, an unread one for the same link is updated instead of adding another."""
+    now = datetime.now(UTC).isoformat()
+    if merge_unread:
+        existing = connection.execute(
+            "SELECT id FROM notifications WHERE user_id=? AND type=? AND link=? AND read=0 LIMIT 1",
+            (user_id, kind, link),
+        ).fetchone()
+        if existing:
+            connection.execute(
+                "UPDATE notifications SET title=?, message=?, created_at=? WHERE id=?",
+                (title, message, now, existing["id"]),
+            )
+            return
+    connection.execute(
+        """INSERT INTO notifications (id, user_id, title, message, type, read, link, created_at)
+           VALUES (?, ?, ?, ?, ?, 0, ?, ?)""",
+        (str(uuid.uuid4()), user_id, title, message, kind, link, now),
+    )
+
+
+def _user_name(connection: Any, user_id: str) -> str:
+    row = connection.execute("SELECT name FROM users WHERE id=?", (user_id,)).fetchone()
+    return row["name"] if row else "A student"
+
+
+def _ensure_conversation(connection: Any, listing_id: str, buyer_id: str, seller_id: str) -> str:
+    """The chat between this buyer and this listing's seller. Created if it does not exist yet."""
+    connection.execute(
+        """INSERT INTO conversations (id, listing_id, buyer_id, seller_id, created_at)
+           VALUES (?, ?, ?, ?, ?) ON CONFLICT (listing_id, buyer_id) DO NOTHING""",
+        (str(uuid.uuid4()), listing_id, buyer_id, seller_id, datetime.now(UTC).isoformat()),
+    )
+    row = connection.execute(
+        "SELECT id FROM conversations WHERE listing_id=? AND buyer_id=?", (listing_id, buyer_id)
+    ).fetchone()
+    return row["id"]
+
+
+_CARD_TEXT = {
+    "trade_started": "Trade started for {title}. Meet at {pickup}. The buyer shows their PIN and the seller types it in.",
+    "trade_completed": "Handover complete for {title}. Thanks for trading on campus!",
+    "trade_cancelled": "The trade for {title} was cancelled. The item is available again.",
+}
+
+
+def _post_trade_card(connection: Any, trade: dict, card_type: str, actor_id: str, title: str, pickup: str = "") -> str:
+    """Put a trade card into the buyer-seller chat for this listing. Returns the chat id."""
+    conversation_id = _ensure_conversation(connection, trade["listing_id"], trade["buyer_id"], trade["seller_id"])
+    connection.execute(
+        """INSERT INTO messages (id, conversation_id, listing_id, sender_id, text, created_at, kind, trade_id)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+        (
+            str(uuid.uuid4()), conversation_id, trade["listing_id"], actor_id,
+            _CARD_TEXT[card_type].format(title=title, pickup=pickup),
+            datetime.now(UTC).isoformat(), card_type, trade["id"],
+        ),
+    )
+    return conversation_id
+
+
+def _message_json(r: dict, viewer_id: str) -> dict:
+    """One chat message as the website expects it (trade cards get the extra card fields)."""
+    kind = r.get("kind") or "text"
+    item = {
+        "id": r["id"], "conversationId": r["conversation_id"], "senderId": r["sender_id"], "text": r["text"],
+        "timestamp": r["created_at"], "isMine": r["sender_id"] == viewer_id,
+        "status": "read" if r.get("read_at") else "sent",
+    }
+    if kind != "text":
+        item |= {
+            "isSystemCard": True, "systemCardType": kind, "tradeId": r.get("trade_id"),
+            "tradeAmount": r.get("trade_price"), "tradePickupSpot": r.get("trade_pickup"),
+        }
+    return item
+
+
+# ---------------------------------------------------------------------------
+# Trades and the handover PIN
+# ---------------------------------------------------------------------------
+# How it works: when a buyer confirms a trade, the server makes a 6-digit PIN. The buyer shows it to the
+# seller in person, and the seller types it in to finish the trade. The PIN is never saved as plain text:
+# it is worked out from a secret (PIN_SECRET) plus a random value kept with the trade, so the buyer can
+# see it again later, but nobody reading the database can.
+PIN_LIFETIME = timedelta(minutes=15)
+MAX_PIN_ATTEMPTS = 5
+
+
+def _pin_secret(settings: BackendSettings) -> bytes:
+    return (settings.pin_secret or settings.jwt_secret).encode()
+
+
+def _pin_from_nonce(settings: BackendSettings, trade_id: str, nonce: str) -> str:
+    digest = hmac.new(_pin_secret(settings), f"pin:{trade_id}:{nonce}".encode(), hashlib.sha256).digest()
+    return f"{int.from_bytes(digest[:8], 'big') % 1_000_000:06d}"
+
+
+def _pin_check_value(settings: BackendSettings, trade_id: str, pin: str) -> str:
+    return hmac.new(_pin_secret(settings), f"check:{trade_id}:{pin}".encode(), hashlib.sha256).hexdigest()
+
+
+def _new_pin(settings: BackendSettings, trade_id: str) -> tuple[str, str, str]:
+    """Returns (pin, nonce, check_value). The nonce and check value are saved; the PIN itself is not."""
+    nonce = secrets.token_hex(16)
+    pin = _pin_from_nonce(settings, trade_id, nonce)
+    return pin, nonce, _pin_check_value(settings, trade_id, pin)
+
+
+def _pin_matches(settings: BackendSettings, trade: dict, entered: str) -> bool:
+    if not trade.get("pin_hash"):
+        return False
+    if trade.get("pin_nonce"):
+        return hmac_compare(_pin_check_value(settings, trade["id"], entered), trade["pin_hash"])
+    # Trades made before this change stored a plain SHA-256 of the PIN
+    return hmac_compare(hashlib.sha256(entered.encode()).hexdigest(), trade["pin_hash"])
+
+
+def _is_expired(trade: dict) -> bool:
+    expires = trade.get("expires_at")
+    return bool(expires) and datetime.fromisoformat(expires) < datetime.now(UTC)
+
+
+def _expires_ms(trade: dict) -> int | None:
+    expires = trade.get("expires_at")
+    return int(datetime.fromisoformat(expires).timestamp() * 1000) if expires else None
+
+
+def _trade_json(row: dict, connection: Any, settings: BackendSettings, viewer_id: str) -> dict:
+    """Trade as the website expects it. Only the BUYER ever gets the PIN, and only while it can still be used."""
+    buyer = connection.execute("SELECT * FROM users WHERE id = ?", (row["buyer_id"],)).fetchone()
+    seller = connection.execute("SELECT * FROM users WHERE id = ?", (row["seller_id"],)).fetchone()
+    buyer_college, _ = college_names(connection, buyer["college_id"] if buyer else "")
+    seller_college, _ = college_names(connection, seller["college_id"] if seller else "")
+    locked = row["attempts_left"] <= 0
+    conversation = connection.execute(
+        "SELECT id FROM conversations WHERE listing_id=? AND buyer_id=?", (row["listing_id"], row["buyer_id"])
+    ).fetchone()
+    show_pin = (
+        viewer_id == row["buyer_id"]
+        and row["status"] == "reserved"
+        and bool(row.get("pin_nonce"))
+        and not locked
+        and not _is_expired(row)
+    )
+    return {
+        "id": row["id"], "listingId": row["listing_id"], "listingTitle": row["title"],
+        "listingImage": "", "price": row["price"], "quantity": row.get("quantity") or 1,
+        "buyerId": row["buyer_id"], "buyerName": buyer["name"] if buyer else "", "buyerCollege": buyer_college,
+        "sellerId": row["seller_id"], "sellerName": seller["name"] if seller else "", "sellerCollege": seller_college,
+        "pickupSpot": row["pickup_location"], "scheduledTime": row.get("scheduled_time") or row["created_at"],
+        "status": row["status"].capitalize(),
+        "confirmationPin": _pin_from_nonce(settings, row["id"], row["pin_nonce"]) if show_pin else "",
+        "attemptsLeft": row["attempts_left"], "isLocked": locked, "expiresAt": _expires_ms(row),
+        "createdAt": row["created_at"], "completedAt": row["completed_at"], "cancelledAt": row.get("cancelled_at"),
+        "conversationId": conversation["id"] if conversation else None,
+    }
+
+
+_TRADE_SELECT = "SELECT t.*, l.title FROM trades t JOIN listings l ON l.id=t.listing_id "
+
+
 @app.post("/api/trades", status_code=201)
 def create_trade(
     payload: TradeCreate,
@@ -387,61 +557,72 @@ def create_trade(
 ) -> dict:
     database = Database.from_settings()
     with database.connection() as connection:
+        # FOR UPDATE makes other buyers wait here, so two people cannot reserve the same item at once
         listing = connection.execute(
-            "SELECT * FROM listings WHERE id = ? AND college_id = ? AND status = 'available' AND quantity_available > 0",
+            "SELECT * FROM listings WHERE id = ? AND college_id = ? FOR UPDATE",
             (payload.listing_id, user["college_id"]),
         ).fetchone()
-        if listing is None or listing["seller_id"] == user["id"]:
+        if listing is None:
             raise HTTPException(status_code=404, detail="Listing unavailable")
+        if listing["seller_id"] == user["id"]:
+            raise HTTPException(status_code=400, detail="You cannot trade on your own listing")
+        if listing["status"] != "available":
+            raise HTTPException(status_code=409, detail="This item is already reserved or sold")
+        if payload.quantity > listing["quantity_available"]:
+            raise HTTPException(status_code=409, detail=f"Only {listing['quantity_available']} left for this item")
         trade_id = str(uuid.uuid4())
-        pin = f"{secrets.randbelow(10_000):04d}"
-        pin_hash = hashlib.sha256(pin.encode()).hexdigest()
+        pin, nonce, check_value = _new_pin(settings, trade_id)
+        now = datetime.now(UTC)
         connection.execute(
             """INSERT INTO trades
-               (id, listing_id, buyer_id, seller_id, price, pickup_location, pin_hash, created_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+               (id, listing_id, buyer_id, seller_id, price, pickup_location, pin_hash, attempts_left,
+                created_at, quantity, scheduled_time, expires_at, pin_nonce)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
-                trade_id,
-                listing["id"],
-                user["id"],
-                listing["seller_id"],
-                listing["price"],
-                payload.pickup_location,
-                pin_hash,
-                datetime.now(UTC).isoformat(),
+                trade_id, listing["id"], user["id"], listing["seller_id"],
+                listing["price"] * payload.quantity, payload.pickup_location, check_value, MAX_PIN_ATTEMPTS,
+                now.isoformat(), payload.quantity, payload.scheduled_time,
+                (now + PIN_LIFETIME).isoformat(), nonce,
             ),
         )
         connection.execute("UPDATE listings SET status = 'reserved' WHERE id = ?", (listing["id"],))
-    return get_trade(trade_id, user, settings) | {"pin": pin}
+        # Tell the seller, and drop a trade card into the buyer-seller chat (the chat is created if needed)
+        _post_trade_card(
+            connection,
+            {"id": trade_id, "listing_id": listing["id"], "buyer_id": user["id"], "seller_id": listing["seller_id"]},
+            "trade_started", user["id"], listing["title"], payload.pickup_location,
+        )
+        _notify(
+            connection, listing["seller_id"], f"Trade started: {listing['title'][:40]}",
+            f"{user['name']} wants to meet at {payload.pickup_location}. Open the trade to enter their PIN when you meet.",
+            "trade", f"/trades/{trade_id}",
+        )
+        row = connection.execute(_TRADE_SELECT + "WHERE t.id = ?", (trade_id,)).fetchone()
+        result = _trade_json(dict(row), connection, settings, user["id"])
+    return result | {"pin": pin}
 
-def _trade_json(row: dict, listing: dict, connection: Any) -> dict:
-    buyer = connection.execute("SELECT * FROM users WHERE id = ?", (row["buyer_id"],)).fetchone()
-    seller = connection.execute("SELECT * FROM users WHERE id = ?", (row["seller_id"],)).fetchone()
-    buyer_college, _ = college_names(connection, buyer["college_id"] if buyer else "")
-    seller_college, _ = college_names(connection, seller["college_id"] if seller else "")
-    return {"id": row["id"], "listingId": row["listing_id"], "listingTitle": listing["title"],
-            "listingImage": "", "price": row["price"], "quantity": 1, "buyerId": row["buyer_id"],
-            "buyerName": buyer["name"] if buyer else "", "buyerCollege": buyer_college,
-            "sellerId": row["seller_id"], "sellerName": seller["name"] if seller else "",
-            "sellerCollege": seller_college, "pickupSpot": row["pickup_location"],
-            "scheduledTime": row["created_at"], "status": row["status"].capitalize(),
-            "confirmationPin": "", "attemptsLeft": row["attempts_left"], "isLocked": row["attempts_left"] <= 0,
-            "createdAt": row["created_at"], "completedAt": row["completed_at"]}
 
 @app.get("/api/trades")
 def list_trades(user: dict = Depends(current_user), settings: BackendSettings = Depends(get_settings)) -> list[dict]:
     database = Database.from_settings()
     with database.connection() as connection:
-        rows = connection.execute("SELECT t.*, l.title FROM trades t JOIN listings l ON l.id=t.listing_id WHERE t.buyer_id=? OR t.seller_id=? ORDER BY t.created_at DESC", (user["id"], user["id"])).fetchall()
-        return [_trade_json(dict(row), dict(row), connection) for row in rows]
+        rows = connection.execute(
+            _TRADE_SELECT + "WHERE t.buyer_id=? OR t.seller_id=? ORDER BY t.created_at DESC",
+            (user["id"], user["id"]),
+        ).fetchall()
+        return [_trade_json(dict(row), connection, settings, user["id"]) for row in rows]
+
 
 @app.get("/api/trades/{trade_id}")
 def get_trade(trade_id: str, user: dict = Depends(current_user), settings: BackendSettings = Depends(get_settings)) -> dict:
     database = Database.from_settings()
     with database.connection() as connection:
-        row = connection.execute("SELECT t.*, l.title FROM trades t JOIN listings l ON l.id=t.listing_id WHERE t.id=? AND (t.buyer_id=? OR t.seller_id=?)", (trade_id, user["id"], user["id"])).fetchone()
-        if not row: raise HTTPException(404, "Trade not found")
-        return _trade_json(dict(row), dict(row), connection)
+        row = connection.execute(
+            _TRADE_SELECT + "WHERE t.id=? AND (t.buyer_id=? OR t.seller_id=?)", (trade_id, user["id"], user["id"])
+        ).fetchone()
+        if not row:
+            raise HTTPException(404, "Trade not found")
+        return _trade_json(dict(row), connection, settings, user["id"])
 
 
 @app.post("/api/trades/{trade_id}/confirm")
@@ -451,45 +632,97 @@ def confirm_trade(
     user: dict = Depends(current_user),
     settings: BackendSettings = Depends(get_settings),
 ) -> dict:
+    """The SELLER types the PIN the buyer shows them. A right PIN completes the trade."""
     database = Database.from_settings()
+    result: dict | None = None
+    attempts_left = 0
     with database.connection() as connection:
-        trade = connection.execute("SELECT * FROM trades WHERE id = ?", (trade_id,)).fetchone()
+        trade = connection.execute("SELECT * FROM trades WHERE id = ? FOR UPDATE", (trade_id,)).fetchone()
         if trade is None or trade["seller_id"] != user["id"]:
             raise HTTPException(status_code=404, detail="Trade not found")
         if trade["status"] != "reserved":
             raise HTTPException(status_code=409, detail="Trade is no longer active")
-        if not hmac_compare(hashlib.sha256(payload.pin.encode()).hexdigest(), trade["pin_hash"]):
+        if trade["attempts_left"] <= 0:
+            raise HTTPException(status_code=423, detail="Too many wrong PINs. The buyer must generate a new PIN to unlock this trade.")
+        if _is_expired(trade):
+            raise HTTPException(status_code=410, detail="This PIN has expired. Ask the buyer to generate a new PIN.")
+        if _pin_matches(settings, trade, payload.pin):
+            listing = connection.execute("SELECT * FROM listings WHERE id = ? FOR UPDATE", (trade["listing_id"],)).fetchone()
+            if listing is None:
+                raise HTTPException(status_code=404, detail="This item no longer exists, so the trade cannot be completed")
+            now = datetime.now(UTC).isoformat()
+            connection.execute("UPDATE trades SET status = 'completed', completed_at = ? WHERE id = ?", (now, trade_id))
+            left = max(listing["quantity_available"] - trade["quantity"], 0)
             connection.execute(
-                "UPDATE trades SET attempts_left = attempts_left - 1 WHERE id = ?",
-                (trade_id,),
+                "UPDATE listings SET quantity_available = ?, status = ? WHERE id = ?",
+                (left, "sold" if left == 0 else "available", trade["listing_id"]),
             )
-            raise HTTPException(status_code=400, detail="Invalid PIN")
-        now = datetime.now(UTC).isoformat()
-        connection.execute("UPDATE trades SET status = 'completed', completed_at = ? WHERE id = ?", (now, trade_id))
-        connection.execute(
-            "UPDATE listings SET status = 'sold', quantity_available = 0 WHERE id = ?",
-            (trade["listing_id"],),
-        )
-    return {"id": trade_id, "status": "completed"}
+            title = listing["title"][:40]
+            buyer_name = _user_name(connection, trade["buyer_id"])
+            _post_trade_card(connection, trade, "trade_completed", user["id"], listing["title"])
+            _notify(connection, trade["seller_id"], f"Trade completed: {title}",
+                    f"You handed over this item to {buyer_name}. The trade is done.", "trade", f"/trades/{trade_id}")
+            _notify(connection, trade["buyer_id"], f"Trade completed: {title}",
+                    f"{user['name']} confirmed your PIN. The trade is done.", "trade", f"/trades/{trade_id}")
+            result = {"success": True, "id": trade_id, "status": "completed", "message": "Trade completed!"}
+        else:
+            attempts_left = trade["attempts_left"] - 1
+            connection.execute("UPDATE trades SET attempts_left = ? WHERE id = ?", (attempts_left, trade_id))
+    # The error is raised only AFTER the block above has finished. Raising inside it would undo the
+    # attempt count, which is what used to allow unlimited guessing.
+    if result is not None:
+        return result
+    if attempts_left <= 0:
+        raise HTTPException(status_code=423, detail="Wrong PIN. Too many attempts, so this trade is locked until the buyer generates a new PIN.")
+    raise HTTPException(status_code=400, detail=f"Wrong PIN. {attempts_left} attempt{'s' if attempts_left != 1 else ''} left.")
+
 
 @app.post("/api/trades/{trade_id}/cancel")
 def cancel_trade(trade_id: str, user: dict = Depends(current_user), settings: BackendSettings = Depends(get_settings)) -> dict:
     database = Database.from_settings()
     with database.connection() as connection:
-        row = connection.execute("SELECT * FROM trades WHERE id=? AND (buyer_id=? OR seller_id=?)", (trade_id, user["id"], user["id"])).fetchone()
-        if not row: raise HTTPException(404, "Trade not found")
-        connection.execute("UPDATE trades SET status='cancelled' WHERE id=?", (trade_id,))
+        row = connection.execute(
+            "SELECT * FROM trades WHERE id=? AND (buyer_id=? OR seller_id=?) FOR UPDATE", (trade_id, user["id"], user["id"])
+        ).fetchone()
+        if not row:
+            raise HTTPException(404, "Trade not found")
+        if row["status"] != "reserved":
+            raise HTTPException(409, "Only an active trade can be cancelled")
+        connection.execute("UPDATE trades SET status='cancelled', cancelled_at=? WHERE id=?", (datetime.now(UTC).isoformat(), trade_id))
         connection.execute("UPDATE listings SET status='available' WHERE id=? AND status='reserved'", (row["listing_id"],))
+        listing = connection.execute("SELECT title FROM listings WHERE id=?", (row["listing_id"],)).fetchone()
+        full_title = listing["title"] if listing else "this item"
+        title = full_title[:40]
+        _post_trade_card(connection, row, "trade_cancelled", user["id"], full_title)
+        other_id = row["seller_id"] if user["id"] == row["buyer_id"] else row["buyer_id"]
+        _notify(connection, user["id"], f"Trade cancelled: {title}",
+                "You cancelled this trade. The item is available again.", "trade", f"/trades/{trade_id}")
+        _notify(connection, other_id, f"Trade cancelled: {title}",
+                f"{user['name']} cancelled this trade. The item is available again.", "trade", f"/trades/{trade_id}")
     return {"success": True, "message": "Campus trade has been cancelled."}
+
 
 @app.post("/api/trades/{trade_id}/regenerate")
 def regenerate_trade(trade_id: str, user: dict = Depends(current_user), settings: BackendSettings = Depends(get_settings)) -> dict:
-    database = Database.from_settings(); pin = f"{secrets.randbelow(1_000_000):06d}"
+    """The BUYER asks for a fresh PIN (after it expired or the trade got locked). Resets the timer and the attempts."""
+    database = Database.from_settings()
     with database.connection() as connection:
-        row = connection.execute("SELECT * FROM trades WHERE id=? AND buyer_id=?", (trade_id, user["id"])).fetchone()
-        if not row: raise HTTPException(404, "Trade not found")
-        connection.execute("UPDATE trades SET pin_hash=?, attempts_left=5 WHERE id=?", (hashlib.sha256(pin.encode()).hexdigest(), trade_id))
-    return {"success": True, "newPin": pin, "message": "New 6-digit PIN generated! Valid for 15 minutes."}
+        row = connection.execute("SELECT * FROM trades WHERE id=? AND buyer_id=? FOR UPDATE", (trade_id, user["id"])).fetchone()
+        if not row:
+            raise HTTPException(404, "Trade not found")
+        if row["status"] != "reserved":
+            raise HTTPException(409, "Only an active trade can get a new PIN")
+        pin, nonce, check_value = _new_pin(settings, trade_id)
+        expires = datetime.now(UTC) + PIN_LIFETIME
+        connection.execute(
+            "UPDATE trades SET pin_hash=?, pin_nonce=?, attempts_left=?, expires_at=? WHERE id=?",
+            (check_value, nonce, MAX_PIN_ATTEMPTS, expires.isoformat(), trade_id),
+        )
+    return {
+        "success": True, "newPin": pin, "attemptsLeft": MAX_PIN_ATTEMPTS,
+        "expiresAt": int(expires.timestamp() * 1000),
+        "message": "New 6-digit PIN generated! Valid for 15 minutes.",
+    }
 
 
 def hmac_compare(left: str, right: str) -> bool:
@@ -516,6 +749,47 @@ def get_wishlist(user: dict = Depends(current_user), settings: BackendSettings =
     return [frontend_listing(row, database) for row in rows]
 
 
+def _conversation_json(connection: Any, row: dict, user: dict) -> dict:
+    """Build the chat-list item the website expects, from one conversations row joined with its listing."""
+    peer_id = row["seller_id"] if row["buyer_id"] == user["id"] else row["buyer_id"]
+    peer = connection.execute("SELECT * FROM users WHERE id=?", (peer_id,)).fetchone()
+    peer_college, _ = college_names(connection, peer["college_id"] if peer else "")
+    last = connection.execute(
+        "SELECT text, created_at FROM messages WHERE conversation_id=? ORDER BY created_at DESC LIMIT 1",
+        (row["id"],),
+    ).fetchone()
+    unread = connection.execute(
+        "SELECT COUNT(*) AS n FROM messages WHERE conversation_id=? AND sender_id<>? AND read_at IS NULL AND kind='text'",
+        (row["id"], user["id"]),
+    ).fetchone()
+    return {
+        "id": row["id"],
+        "listingId": row["listing_id"],
+        "listingTitle": row["title"],
+        "listingPrice": row["price"],
+        "listingImage": "",
+        "listingStatus": row["status"].capitalize(),
+        "buyerId": row["buyer_id"],
+        "sellerId": row["seller_id"],
+        "otherUser": {
+            "id": peer_id,
+            "name": peer["name"] if peer else "",
+            "avatar": f"https://api.dicebear.com/7.x/bottts/svg?seed={peer_id}",
+            "college": peer_college,
+            "isVerified": True,
+        },
+        "lastMessage": last["text"] if last else "",
+        "lastMessageTime": last["created_at"] if last else "",
+        "unreadCount": unread["n"] if unread else 0,
+    }
+
+
+_CONVERSATION_SELECT = (
+    "SELECT c.*, l.title, l.price, l.status, l.seller_id AS listing_seller_id "
+    "FROM conversations c JOIN listings l ON l.id=c.listing_id "
+)
+
+
 @app.post("/api/conversations/{conversation_id}/messages", status_code=201)
 def send_message(
     conversation_id: str,
@@ -523,58 +797,87 @@ def send_message(
     user: dict = Depends(current_user),
     settings: BackendSettings = Depends(get_settings),
 ) -> dict:
+    text = payload.text.strip()
+    if not text:
+        raise HTTPException(422, "Message cannot be empty")
     database = Database.from_settings()
     message_id = str(uuid.uuid4())
+    now = datetime.now(UTC).isoformat()
     with database.connection() as connection:
         conversation = connection.execute("SELECT * FROM conversations WHERE id=?", (conversation_id,)).fetchone()
-        if conversation and user["id"] not in (conversation["buyer_id"], conversation["seller_id"]):
+        if conversation is None:
+            raise HTTPException(404, "Conversation not found")
+        if user["id"] not in (conversation["buyer_id"], conversation["seller_id"]):
             raise HTTPException(403, "Not a conversation participant")
         connection.execute(
             """INSERT INTO messages (id, conversation_id, listing_id, sender_id, text, created_at)
                VALUES (?, ?, ?, ?, ?, ?)""",
-            (
-                message_id,
-                conversation_id,
-                "",
-                user["id"],
-                payload.text,
-                datetime.now(UTC).isoformat(),
-            ),
+            (message_id, conversation_id, conversation["listing_id"], user["id"], text, now),
         )
-    return {"id": message_id, "conversationId": conversation_id, "senderId": user["id"], "text": payload.text, "timestamp": now if 'now' in locals() else datetime.now(UTC).isoformat(), "isMine": True, "status": "sent"}
+        # One unread "new message" notification per chat is enough, so an existing one is updated, not repeated
+        other_id = conversation["seller_id"] if user["id"] == conversation["buyer_id"] else conversation["buyer_id"]
+        _notify(
+            connection, other_id, f"New message from {user['name']}", text[:120], "message",
+            f"/messages?conv={conversation_id}", merge_unread=True,
+        )
+    return {"id": message_id, "conversationId": conversation_id, "senderId": user["id"], "text": text, "timestamp": now, "isMine": True, "status": "sent"}
+
 
 @app.get("/api/conversations")
 def conversations(user: dict = Depends(current_user), settings: BackendSettings = Depends(get_settings)) -> list[dict]:
+    """Chats that have at least one message (so empty chats do not clutter the sidebar)."""
     database = Database.from_settings()
     with database.connection() as connection:
-        rows = connection.execute("SELECT c.*, l.title, l.price, l.status, l.seller_id FROM conversations c JOIN listings l ON l.id=c.listing_id WHERE c.buyer_id=? OR c.seller_id=? ORDER BY c.created_at DESC", (user["id"], user["id"])).fetchall()
+        rows = connection.execute(
+            _CONVERSATION_SELECT + "WHERE c.buyer_id=? OR c.seller_id=? ORDER BY c.created_at DESC",
+            (user["id"], user["id"]),
+        ).fetchall()
         result = []
         for row in rows:
-            peer_id = row["seller_id"] if row["buyer_id"] == user["id"] else row["buyer_id"]
-            peer = connection.execute("SELECT * FROM users WHERE id=?", (peer_id,)).fetchone()
-            peer_college, _ = college_names(connection, peer["college_id"] if peer else "")
-            last = connection.execute("SELECT text,created_at FROM messages WHERE conversation_id=? ORDER BY created_at DESC LIMIT 1", (row["id"],)).fetchone()
-            if not last: continue
-            result.append({"id": row["id"], "listingId": row["listing_id"], "listingTitle": row["title"], "listingPrice": row["price"], "listingImage": "", "listingStatus": row["status"].capitalize(), "otherUser": {"id": peer_id, "name": peer["name"] if peer else "", "avatar": "", "college": peer_college, "isVerified": True}, "lastMessage": last["text"], "lastMessageTime": last["created_at"], "unreadCount": 0})
+            item = _conversation_json(connection, row, user)
+            if item["lastMessage"]:
+                result.append(item)
+        # Newest activity first
+        result.sort(key=lambda item: item["lastMessageTime"], reverse=True)
         return result
+
 
 @app.post("/api/conversations")
 def create_conversation(listing_id: str, user: dict = Depends(current_user), settings: BackendSettings = Depends(get_settings)) -> dict:
     database = Database.from_settings()
     with database.connection() as connection:
         listing = connection.execute("SELECT * FROM listings WHERE id=?", (listing_id,)).fetchone()
-        if not listing: raise HTTPException(404, "Listing not found")
-        if listing["seller_id"] == user["id"]: buyer = user["id"]
-        else: buyer = user["id"]
-        existing = connection.execute("SELECT * FROM conversations WHERE listing_id=? AND buyer_id=?", (listing_id, buyer)).fetchone()
-        conversation_id = existing["id"] if existing else str(uuid.uuid4())
-        if not existing: connection.execute("INSERT INTO conversations VALUES (?,?,?,?,?)", (conversation_id, listing_id, buyer, listing["seller_id"], datetime.now(UTC).isoformat()))
-    return {"id": conversation_id, "listingId": listing_id, "listingTitle": listing["title"], "listingPrice": listing["price"], "listingImage": "", "listingStatus": listing["status"].capitalize(), "otherUser": {}, "lastMessage": "", "lastMessageTime": "", "unreadCount": 0}
+        if not listing or listing["status"] == "archived":
+            raise HTTPException(404, "Listing not found")
+        if listing["college_id"] != user["college_id"]:
+            raise HTTPException(403, "You can only chat about listings from your own college")
+        if listing["seller_id"] == user["id"]:
+            raise HTTPException(400, "You cannot chat with yourself about your own listing")
+        # The unique (listing_id, buyer_id) rule means one chat per buyer per listing; reuse it if it exists.
+        connection.execute(
+            """INSERT INTO conversations (id, listing_id, buyer_id, seller_id, created_at)
+               VALUES (?, ?, ?, ?, ?) ON CONFLICT (listing_id, buyer_id) DO NOTHING""",
+            (str(uuid.uuid4()), listing_id, user["id"], listing["seller_id"], datetime.now(UTC).isoformat()),
+        )
+        row = connection.execute(
+            _CONVERSATION_SELECT + "WHERE c.listing_id=? AND c.buyer_id=?", (listing_id, user["id"])
+        ).fetchone()
+        return _conversation_json(connection, row, user)
+
 
 @app.get("/api/conversations/{conversation_id}")
 def get_conversation(conversation_id: str, user: dict = Depends(current_user), settings: BackendSettings = Depends(get_settings)) -> dict:
-    items = conversations(user, settings)
-    return next((item for item in items if item["id"] == conversation_id), None) or (_ for _ in ()).throw(HTTPException(404, "Conversation not found"))
+    """Works for a brand-new chat with no messages yet (the list endpoint hides those)."""
+    database = Database.from_settings()
+    with database.connection() as connection:
+        row = connection.execute(
+            _CONVERSATION_SELECT + "WHERE c.id=? AND (c.buyer_id=? OR c.seller_id=?)",
+            (conversation_id, user["id"], user["id"]),
+        ).fetchone()
+        if not row:
+            raise HTTPException(404, "Conversation not found")
+        return _conversation_json(connection, row, user)
+
 
 @app.get("/api/conversations/{conversation_id}/messages")
 def get_messages(conversation_id: str, user: dict = Depends(current_user), settings: BackendSettings = Depends(get_settings)) -> list[dict]:
@@ -582,14 +885,35 @@ def get_messages(conversation_id: str, user: dict = Depends(current_user), setti
     with database.connection() as connection:
         conv = connection.execute("SELECT * FROM conversations WHERE id=? AND (buyer_id=? OR seller_id=?)", (conversation_id, user["id"], user["id"])).fetchone()
         if not conv: raise HTTPException(404, "Conversation not found")
-        rows = connection.execute("SELECT * FROM messages WHERE conversation_id=? ORDER BY created_at", (conversation_id,)).fetchall()
-    return [{"id": r["id"], "conversationId": r["conversation_id"], "senderId": r["sender_id"], "text": r["text"], "timestamp": r["created_at"], "isMine": r["sender_id"] == user["id"], "status": "sent"} for r in rows]
+        rows = connection.execute(
+            "SELECT m.*, t.price AS trade_price, t.pickup_location AS trade_pickup "
+            "FROM messages m LEFT JOIN trades t ON t.id = m.trade_id "
+            "WHERE m.conversation_id=? ORDER BY m.created_at",
+            (conversation_id,),
+        ).fetchall()
+    return [_message_json(dict(r), user["id"]) for r in rows]
+
+
+@app.post("/api/conversations/{conversation_id}/read")
+def mark_conversation_read(conversation_id: str, user: dict = Depends(current_user), settings: BackendSettings = Depends(get_settings)) -> dict:
+    """Mark the other person's messages in this chat as read (called when the chat is opened)."""
+    database = Database.from_settings()
+    with database.connection() as connection:
+        conv = connection.execute("SELECT * FROM conversations WHERE id=? AND (buyer_id=? OR seller_id=?)", (conversation_id, user["id"], user["id"])).fetchone()
+        if not conv: raise HTTPException(404, "Conversation not found")
+        cursor = connection.execute(
+            "UPDATE messages SET read_at=? WHERE conversation_id=? AND sender_id<>? AND read_at IS NULL",
+            (datetime.now(UTC).isoformat(), conversation_id, user["id"]),
+        )
+        marked = cursor.rowcount
+    return {"success": True, "marked": marked}
+
 
 @app.get("/api/notifications")
 def notifications(user: dict = Depends(current_user), settings: BackendSettings = Depends(get_settings)) -> list[dict]:
     database = Database.from_settings()
     with database.connection() as connection:
-        rows = connection.execute("SELECT * FROM notifications WHERE user_id=? ORDER BY created_at DESC", (user["id"],)).fetchall()
+        rows = connection.execute("SELECT * FROM notifications WHERE user_id=? ORDER BY created_at DESC LIMIT 100", (user["id"],)).fetchall()
     return [{**dict(r), "read": bool(r["read"]), "timestamp": r["created_at"]} for r in rows]
 
 @app.post("/api/notifications/{notification_id}/read")

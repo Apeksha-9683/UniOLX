@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { useParams, useNavigate, Link } from 'react-router-dom';
+import { useParams, useNavigate, Link, useSearchParams } from 'react-router-dom';
 import { getListingById, createOrGetConversation, createTrade, toggleWishlist } from '../api';
 import { Listing } from '../types';
 import { useAuth } from '../context/AuthContext';
@@ -47,6 +47,10 @@ export const ListingDetailPage: React.FC = () => {
   const [scheduledTime, setScheduledTime] = useState('Today at 5:00 PM (After classes)');
   const [isSubmittingTrade, setIsSubmittingTrade] = useState(false);
 
+  // The "Confirm Trading" shortcut inside a chat links here with ?confirmTrade=1: open the popup once, then tidy the link
+  const [searchParams, setSearchParams] = useSearchParams();
+  const wantsTradePopup = searchParams.get('confirmTrade') === '1';
+
   useEffect(() => {
     if (id) {
       getListingById(id).then((data) => {
@@ -59,6 +63,13 @@ export const ListingDetailPage: React.FC = () => {
       });
     }
   }, [id]);
+
+  useEffect(() => {
+    if (!wantsTradePopup || loading || !listing) return;
+    const unavailable = listing.status === 'Reserved' || listing.status === 'Sold' || listing.status === 'Completed';
+    if (!unavailable && user?.id !== listing.seller.id) setIsTradeModalOpen(true);
+    setSearchParams({}, { replace: true });
+  }, [wantsTradePopup, loading, listing]);
 
   if (loading) {
     return (
@@ -101,8 +112,8 @@ export const ListingDetailPage: React.FC = () => {
     try {
       const conv = await createOrGetConversation(listing.id);
       navigate(`/messages?conv=${conv.id}`);
-    } catch {
-      showToast('Could not initiate conversation', 'error');
+    } catch (err) {
+      showToast(err instanceof Error && err.message ? err.message : 'Could not initiate conversation', 'error');
     }
   };
 
@@ -113,6 +124,10 @@ export const ListingDetailPage: React.FC = () => {
   };
 
   const handleConfirmTrade = async () => {
+    if (!pickupSpot.trim()) {
+      showToast('Please enter a campus handover landmark first', 'error');
+      return;
+    }
     setIsSubmittingTrade(true);
     try {
       const trade = await createTrade({
@@ -126,8 +141,8 @@ export const ListingDetailPage: React.FC = () => {
       window.scrollTo({ top: 0, behavior: 'instant' });
       showToast(`Trade scheduled! Your 6-digit PIN is ready.`, 'success');
       navigate(`/trades/${trade.id}`);
-    } catch {
-      showToast('Error scheduling campus trade', 'error');
+    } catch (err) {
+      showToast(err instanceof Error && err.message ? err.message : 'Error scheduling campus trade', 'error');
     } finally {
       setIsSubmittingTrade(false);
     }

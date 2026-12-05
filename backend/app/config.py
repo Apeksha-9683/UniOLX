@@ -26,6 +26,8 @@ class BackendSettings(BaseSettings):
     email_api_key: str = Field(default="", validation_alias="EMAIL_API_KEY")
     email_sender: str = Field(default="", validation_alias="EMAIL_SENDER")
     email_sender_name: str = Field(default="UniOLX", validation_alias="EMAIL_SENDER_NAME")
+    # Secret used to make and check trade PINs. If empty, the JWT secret is used instead.
+    pin_secret: str = Field(default="", validation_alias="PIN_SECRET")
     dev_mode: bool = Field(default=False, validation_alias="DEV_MODE")
 
     @property

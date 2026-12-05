@@ -64,10 +64,13 @@ class MessageCreate(BaseModel):
 class TradeCreate(BaseModel):
     listing_id: str
     pickup_location: str = Field(min_length=1, max_length=200)
+    quantity: int = Field(default=1, ge=1, le=100)
+    scheduled_time: str | None = Field(default=None, max_length=100)
 
 
 class TradeConfirm(BaseModel):
-    pin: str = Field(min_length=4, max_length=32)
+    # New PINs are 6 digits; 4 digits are still accepted for trades made before this change
+    pin: str = Field(pattern=r"^\d{4,6}$")
 
 class ProfileUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=120)
