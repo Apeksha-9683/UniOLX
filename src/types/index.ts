@@ -80,6 +80,7 @@ export interface Listing {
 
 export interface Trade {
   id: string;
+  conversationId?: string;
   listingId: string;
   listingTitle: string;
   listingImage: string;
@@ -132,6 +133,8 @@ export interface ChatMessage {
 export interface Conversation {
   id: string;
   listingId: string;
+  buyerId?: string;
+  sellerId?: string;
   listingTitle: string;
   listingPrice: number;
   listingImage: string;

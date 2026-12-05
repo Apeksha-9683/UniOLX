@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { getNotifications, markNotificationRead } from '../api';
+import { getNotifications, markNotificationRead, notifyNotificationsChanged, isBackendConfigured } from '../api';
+import { formatTimeAgo } from '../utils/formatDateTime';
 import { NotificationItem } from '../types';
 import { Skeleton } from '../components/ui/Skeleton';
 import { Button } from '../components/ui/Button';
@@ -42,12 +43,23 @@ export const NotificationsPage: React.FC = () => {
     fetchNotifs();
   }, []);
 
+  // Real server: quietly look for new notifications every 10 seconds while this page is open
+  useEffect(() => {
+    if (!isBackendConfigured()) return;
+    const timer = setInterval(() => {
+      if (document.hidden) return;
+      getNotifications().then(setNotifications).catch(() => {});
+    }, 10000);
+    return () => clearInterval(timer);
+  }, []);
+
   const handleMarkRead = async (id: string, e?: React.MouseEvent) => {
     if (e) {
       e.preventDefault();
       e.stopPropagation();
     }
     await markNotificationRead(id);
+    notifyNotificationsChanged();
     setNotifications((prev) =>
       prev.map((n) => (n.id === id ? { ...n, read: true } : n))
     );
@@ -56,6 +68,7 @@ export const NotificationsPage: React.FC = () => {
   const handleMarkAllRead = async () => {
     const unreadIds = notifications.filter((n) => !n.read).map((n) => n.id);
     await Promise.all(unreadIds.map((id) => markNotificationRead(id)));
+    notifyNotificationsChanged();
     setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
     showToast('All notifications marked as read', 'info');
   };
@@ -63,6 +76,7 @@ export const NotificationsPage: React.FC = () => {
   const handleOpenNotification = async (notif: NotificationItem) => {
     if (!notif.read) {
       await markNotificationRead(notif.id);
+      notifyNotificationsChanged();
       setNotifications((prev) =>
         prev.map((n) => (n.id === notif.id ? { ...n, read: true } : n))
       );
@@ -217,7 +231,7 @@ export const NotificationsPage: React.FC = () => {
                       )}
                     </h3>
                     <span className="text-[11px] text-[#A4998E] shrink-0 font-medium">
-                      {notif.timestamp}
+                      {formatTimeAgo(notif.timestamp)}
                     </span>
                   </div>
 

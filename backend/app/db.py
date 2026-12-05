@@ -105,6 +105,14 @@ CREATE TABLE IF NOT EXISTS notifications (
     FOREIGN KEY (user_id) REFERENCES users(id),
     CHECK (read IN (0, 1))
 );
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS read_at TEXT;
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'text';
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS trade_id TEXT;
+ALTER TABLE trades ADD COLUMN IF NOT EXISTS quantity INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE trades ADD COLUMN IF NOT EXISTS scheduled_time TEXT;
+ALTER TABLE trades ADD COLUMN IF NOT EXISTS expires_at TEXT;
+ALTER TABLE trades ADD COLUMN IF NOT EXISTS pin_nonce TEXT;
+ALTER TABLE trades ADD COLUMN IF NOT EXISTS cancelled_at TEXT;
 CREATE INDEX IF NOT EXISTS idx_listings_college_status ON listings(college_id, status);
 CREATE INDEX IF NOT EXISTS idx_messages_conversation ON messages(conversation_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_users_college ON users(college_id);

@@ -139,6 +139,7 @@ export const backendRegenerateTrade = (id: string) => request<any>(`/api/trades/
 export const backendGetConversations = () => request<any[]>('/api/conversations');
 export const backendGetMessages = (id: string) => request<any[]>(`/api/conversations/${id}/messages`);
 export const backendSendMessage = (id: string, text: string) => request<any>(`/api/conversations/${id}/messages`, { method: 'POST', body: JSON.stringify({ text }) });
+export const backendMarkConversationRead = (id: string) => request<any>(`/api/conversations/${id}/read`, { method: 'POST' });
 export const backendCreateConversation = (listingId: string) => request<any>(`/api/conversations?listing_id=${encodeURIComponent(listingId)}`, { method: 'POST' });
 export const backendGetNotifications = () => request<any[]>('/api/notifications');
 export const backendReadNotification = (id: string) => request<any>(`/api/notifications/${id}/read`, { method: 'POST' });

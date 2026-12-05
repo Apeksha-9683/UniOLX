@@ -7,8 +7,11 @@ import {
   sendMessage,
   retrySendMessage,
   createOrGetConversation,
+  markConversationRead,
+  isBackendConfigured,
   mockSocket
 } from '../api';
+import { useAuth } from '../context/AuthContext';
 import { Conversation, ChatMessage } from '../types';
 import { useToast } from '../components/ui/Toast';
 import { Button } from '../components/ui/Button';
@@ -36,7 +39,38 @@ import {
   Info
 } from 'lucide-react';
 
+// How often the real server is asked for news (milliseconds)
+const MESSAGE_POLL_MS = 3000;
+const CONVERSATION_POLL_MS = 10000;
+
+// The real server sends exact times like "2026-12-05T08:31:00+00:00". Show them as "2:01 PM" (today) or "5 Dec".
+// Demo mode already sends friendly text like "Just now", which is left as it is.
+function formatChatTime(value: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}T/.test(value)) return value;
+  const date = new Date(value);
+  if (isNaN(date.getTime())) return value;
+  if (date.toDateString() === new Date().toDateString()) {
+    return date.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
+  }
+  return date.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+}
+
+// Combine the server's message list with messages still being sent here (so they do not vanish for a moment).
+// Returns the old list unchanged when nothing is different, which avoids needless screen flicker.
+function mergeServerMessages(prev: ChatMessage[], fresh: ChatMessage[]): ChatMessage[] {
+  const freshIds = new Set(fresh.map((m) => m.id));
+  const unsent = prev.filter((m) => !freshIds.has(m.id) && (m.status === 'sending' || m.status === 'failed'));
+  const next = [...fresh, ...unsent];
+  const same =
+    next.length === prev.length &&
+    next.every((m, i) => m.id === prev[i].id && m.status === prev[i].status);
+  return same ? prev : next;
+}
+
 export const MessagesPage: React.FC = () => {
+  const { user } = useAuth();
+  // true = talking to the real server, false = demo mode with fake data
+  const useRealBackend = isBackendConfigured();
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
   const { showToast } = useToast();
@@ -61,6 +95,16 @@ export const MessagesPage: React.FC = () => {
   const [isAtBottom, setIsAtBottom] = useState(true);
   const [hasNewMessagesBelow, setHasNewMessagesBelow] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  // Latest values for the polling timers (timers would otherwise only see old values)
+  const messagesRef = useRef<ChatMessage[]>([]);
+  const selectedConvIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    messagesRef.current = messages;
+  }, [messages]);
+  useEffect(() => {
+    selectedConvIdRef.current = selectedConv?.id ?? null;
+  }, [selectedConv?.id]);
 
   // Mobile conversation list vs chat view toggle
   const [showMobileChat, setShowMobileChat] = useState(false);
@@ -134,6 +178,17 @@ export const MessagesPage: React.FC = () => {
       .then((msgs) => {
         setMessages(msgs);
         setLoadingMessages(false);
+        // Real server: tell it we have read this chat, then clear the unread badge in the list
+        if (useRealBackend) {
+          const openedId = selectedConv.id;
+          markConversationRead(openedId)
+            .then(() =>
+              setConversations((prev) =>
+                prev.map((c) => (c.id === openedId ? { ...c, unreadCount: 0 } : c))
+              )
+            )
+            .catch(() => {});
+        }
         // Scroll to bottom immediately on conversation switch
         setTimeout(() => {
           scrollToBottom('auto');
@@ -146,6 +201,8 @@ export const MessagesPage: React.FC = () => {
 
   // 3. Listen to mock real-time WebSocket events
   useEffect(() => {
+    // The fake socket is for demo mode only. With the real server we poll instead (see below).
+    if (useRealBackend) return;
     // A: Listen for incoming messages
     const unsubscribeMessage = mockSocket.on<ChatMessage>('message', (incomingMsg) => {
       if (selectedConv && incomingMsg.conversationId === selectedConv.id) {
@@ -228,6 +285,81 @@ export const MessagesPage: React.FC = () => {
     };
   }, [selectedConv?.id, isAtBottom]);
 
+  // 3b. Real server: ask for new messages in the open chat every 3 seconds (paused while the tab is hidden)
+  useEffect(() => {
+    if (!useRealBackend || !selectedConv) return;
+    const convId = selectedConv.id;
+    let cancelled = false;
+
+    const checkForNewMessages = async () => {
+      if (document.hidden) return;
+      try {
+        const fresh = await getMessages(convId);
+        if (cancelled || selectedConvIdRef.current !== convId) return;
+
+        const known = new Set(messagesRef.current.map((m) => m.id));
+        const incoming = fresh.filter((m) => !m.isMine && !known.has(m.id));
+
+        setMessages((prev) => mergeServerMessages(prev, fresh));
+
+        if (incoming.length > 0) {
+          // Keep the unread badge at zero because this chat is open
+          markConversationRead(convId).catch(() => {});
+          const el = chatScrollContainerRef.current;
+          const distance = el ? el.scrollHeight - el.scrollTop - el.clientHeight : 0;
+          if (distance < 100) {
+            setTimeout(() => scrollToBottom('smooth'), 50);
+          } else {
+            setHasNewMessagesBelow(true);
+          }
+        }
+      } catch {
+        // A failed check is ignored; the next one tries again
+      }
+    };
+
+    const timer = setInterval(checkForNewMessages, MESSAGE_POLL_MS);
+    const onVisible = () => {
+      if (!document.hidden) checkForNewMessages();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [selectedConv?.id, useRealBackend]);
+
+  // 3c. Real server: refresh the chat list (previews, unread badges, new chats) every 10 seconds
+  useEffect(() => {
+    if (!useRealBackend) return;
+    const refreshList = async () => {
+      if (document.hidden) return;
+      try {
+        const list = await getConversations();
+        const openId = selectedConvIdRef.current;
+        setConversations((prev) => {
+          const next = list.map((c) => (c.id === openId ? { ...c, unreadCount: 0 } : c));
+          // A chat just started on this screen is not on the server's list until its first message
+          const openLocal = prev.find((c) => c.id === openId);
+          if (openLocal && !next.some((c) => c.id === openId)) next.unshift(openLocal);
+          return next;
+        });
+      } catch {
+        // ignored, next round tries again
+      }
+    };
+    const timer = setInterval(refreshList, CONVERSATION_POLL_MS);
+    const onVisible = () => {
+      if (!document.hidden) refreshList();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [useRealBackend]);
+
   // Handle user scroll detection for auto-scroll and floating "New messages" button
   const handleScroll = useCallback(() => {
     const el = chatScrollContainerRef.current;
@@ -256,14 +388,15 @@ export const MessagesPage: React.FC = () => {
     if (!inputText.trim() || !selectedConv) return;
     const textToSend = inputText.trim();
     setInputText('');
+    const myId = user?.id ?? 'me';
 
     // Reset textarea height
     if (textareaRef.current) {
       textareaRef.current.style.height = 'auto';
     }
 
-    // Check for demo failure command
-    const isSimulateFail = textToSend.startsWith('!fail');
+    // Demo-only command: typing "!fail hello" shows the failed-message state (never used with the real server)
+    const isSimulateFail = !useRealBackend && textToSend.startsWith('!fail');
     const cleanedText = isSimulateFail
       ? textToSend.replace('!fail', '').trim() || 'Simulated failed message'
       : textToSend;
@@ -273,7 +406,7 @@ export const MessagesPage: React.FC = () => {
       const failedMsg: ChatMessage = {
         id: `msg_fail_${Date.now()}`,
         conversationId: selectedConv.id,
-        senderId: 'usr_rvce_001',
+        senderId: myId,
         text: cleanedText,
         timestamp: 'Just now',
         isMine: true,
@@ -285,28 +418,36 @@ export const MessagesPage: React.FC = () => {
       return;
     }
 
-    try {
-      // Optimistic message addition with 'sending' status
-      const tempId = `msg_${Date.now()}`;
-      const tempMsg: ChatMessage = {
-        id: tempId,
-        conversationId: selectedConv.id,
-        senderId: 'usr_rvce_001',
-        text: cleanedText,
-        timestamp: 'Just now',
-        isMine: true,
-        status: 'sending'
-      };
+    // Optimistic message addition with 'sending' status
+    const tempId = `msg_${Date.now()}`;
+    const tempMsg: ChatMessage = {
+      id: tempId,
+      conversationId: selectedConv.id,
+      senderId: myId,
+      text: cleanedText,
+      timestamp: 'Just now',
+      isMine: true,
+      status: 'sending'
+    };
 
+    try {
       setMessages((prev) => [...prev, tempMsg]);
       setTimeout(() => scrollToBottom('smooth'), 50);
 
-      // Call API layer which saves it and triggers mockSocket response
+      // Call API layer (real server, or demo data + fake seller reply)
       const serverMsg = await sendMessage(selectedConv.id, cleanedText);
 
-      // Replace with confirmed server message
+      // Replace the temporary message with the confirmed one.
+      // Real server: it is already saved, so it is "sent". Demo mode: the fake socket updates the status later.
+      // (The filter stops a duplicate if the 3-second check already fetched this same message.)
       setMessages((prev) =>
-        prev.map((m) => (m.id === tempId ? { ...serverMsg, status: 'sending' } : m))
+        prev
+          .filter((m) => m.id !== serverMsg.id)
+          .map((m) =>
+            m.id === tempId
+              ? { ...serverMsg, status: useRealBackend ? serverMsg.status ?? 'sent' : 'sending' }
+              : m
+          )
       );
 
       // Update sidebar conversation preview (add to sidebar if first message)
@@ -329,8 +470,10 @@ export const MessagesPage: React.FC = () => {
         const rest = prev.filter((_, i) => i !== idx);
         return [updated, ...rest];
       });
-    } catch {
-      showToast('Failed to deliver message', 'error');
+    } catch (err) {
+      // Keep the message on screen, marked as failed, so Retry can send it again
+      setMessages((prev) => prev.map((m) => (m.id === tempId ? { ...m, status: 'failed' } : m)));
+      showToast(err instanceof Error && err.message ? err.message : 'Failed to deliver message', 'error');
     }
   };
 
@@ -356,7 +499,17 @@ export const MessagesPage: React.FC = () => {
       prev.map((m) => (m.id === msgId ? { ...m, status: 'sending' } : m))
     );
     try {
-      await retrySendMessage(selectedConv.id, msgId);
+      if (useRealBackend) {
+        // Real server: send the same text again and swap in the saved message
+        const failed = messages.find((m) => m.id === msgId);
+        if (!failed) return;
+        const saved = await sendMessage(selectedConv.id, failed.text);
+        setMessages((prev) =>
+          prev.filter((m) => m.id !== saved.id).map((m) => (m.id === msgId ? { ...saved, status: saved.status ?? 'sent' } : m))
+        );
+      } else {
+        await retrySendMessage(selectedConv.id, msgId);
+      }
       showToast('Message resent successfully!', 'success');
     } catch {
       setMessages((prev) =>
@@ -365,6 +518,16 @@ export const MessagesPage: React.FC = () => {
       showToast('Retry failed, please try again.', 'error');
     }
   };
+
+  // The trade running for this chat, if any: the newest trade card in the chat, as long as it says "started"
+  const lastTradeCard = [...messages].reverse().find((m) => m.isSystemCard && m.tradeId);
+  const activeTradeId = lastTradeCard?.systemCardType === 'trade_started' ? lastTradeCard.tradeId : undefined;
+  // Only the buyer can start a trade. Older demo chats have no buyer/seller ids, and there you are the buyer.
+  const isBuyerInSelectedConv = selectedConv
+    ? selectedConv.sellerId
+      ? selectedConv.sellerId !== user?.id
+      : true
+    : false;
 
   // Filter conversations by name or item
   const filteredConversations = conversations.filter((c) => {
@@ -458,11 +621,13 @@ export const MessagesPage: React.FC = () => {
                         alt={conv.otherUser.name}
                         className="w-10 h-10 rounded-2xl bg-[#FFF3C4] border-2 border-white shadow-xs object-cover"
                       />
-                      <img
-                        src={conv.listingImage}
-                        alt={conv.listingTitle}
-                        className="w-4 h-4 rounded-md object-cover border border-white absolute -bottom-1 -right-1 shadow-xs"
-                      />
+                      {conv.listingImage && (
+                        <img
+                          src={conv.listingImage}
+                          alt={conv.listingTitle}
+                          className="w-4 h-4 rounded-md object-cover border border-white absolute -bottom-1 -right-1 shadow-xs"
+                        />
+                      )}
                     </div>
 
                     {/* Conversation Content Details */}
@@ -480,7 +645,7 @@ export const MessagesPage: React.FC = () => {
                         </div>
 
                         <span className="text-[10px] text-[#A4998E] font-semibold shrink-0">
-                          {conv.lastMessageTime}
+                          {formatChatTime(conv.lastMessageTime)}
                         </span>
                       </div>
 
@@ -562,11 +727,17 @@ export const MessagesPage: React.FC = () => {
                     className="shrink-0 relative group"
                     title="View item details"
                   >
-                    <img
-                      src={selectedConv.listingImage}
-                      alt={selectedConv.listingTitle}
-                      className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl sm:rounded-2xl object-cover border-2 border-[#EFE6D8] group-hover:border-[#FF7A1A] transition-colors"
-                    />
+                    {selectedConv.listingImage ? (
+                      <img
+                        src={selectedConv.listingImage}
+                        alt={selectedConv.listingTitle}
+                        className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl sm:rounded-2xl object-cover border-2 border-[#EFE6D8] group-hover:border-[#FF7A1A] transition-colors"
+                      />
+                    ) : (
+                      <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl sm:rounded-2xl bg-[#FFF3C4] border-2 border-[#EFE6D8] group-hover:border-[#FF7A1A] transition-colors flex items-center justify-center text-[#FF7A1A]">
+                        <ShoppingBag className="w-5 h-5" />
+                      </div>
+                    )}
                   </Link>
 
                   <div className="min-w-0 flex-1">
@@ -595,16 +766,42 @@ export const MessagesPage: React.FC = () => {
 
                 {/* Direct Action Links */}
                 <div className="shrink-0 flex items-center gap-1.5 sm:gap-2">
-                  <Link to="/orders">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      icon={<KeyRound className="w-3.5 h-3.5 text-[#FF7A1A]" />}
-                    >
-                      <span className="hidden lg:inline">View Trade & PIN</span>
-                      <span className="lg:hidden">Trade</span>
-                    </Button>
-                  </Link>
+                  {activeTradeId ? (
+                    // A trade is running for this item: go straight to it
+                    <Link to={`/trades/${activeTradeId}`}>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        icon={<KeyRound className="w-3.5 h-3.5 text-[#FF7A1A]" />}
+                      >
+                        <span className="hidden lg:inline">View Trade & PIN</span>
+                        <span className="lg:hidden">Trade</span>
+                      </Button>
+                    </Link>
+                  ) : isBuyerInSelectedConv && selectedConv.listingStatus === 'Available' ? (
+                    // Buyer shortcut: opens the item page with the Confirm Trading popup already open
+                    <Link to={`/listing/${selectedConv.listingId}?confirmTrade=1`}>
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        icon={<KeyRound className="w-3.5 h-3.5" />}
+                      >
+                        <span className="hidden lg:inline">Confirm Trading</span>
+                        <span className="lg:hidden">Trade</span>
+                      </Button>
+                    </Link>
+                  ) : (
+                    <Link to="/orders">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        icon={<KeyRound className="w-3.5 h-3.5 text-[#FF7A1A]" />}
+                      >
+                        <span className="hidden lg:inline">My Orders</span>
+                        <span className="lg:hidden">Orders</span>
+                      </Button>
+                    </Link>
+                  )}
                 </div>
               </div>
 
@@ -616,7 +813,7 @@ export const MessagesPage: React.FC = () => {
                     Safety Protocol: Never share your PIN in chat.
                   </span>
                   <span className="hidden xl:inline text-[#6B625A]">
-                    Only release your 4-digit code in-person after inspecting the item.
+                    Only release your 6-digit code in-person after inspecting the item.
                   </span>
                 </div>
                 <span className="hidden sm:inline text-[11px] font-bold text-[#FF7A1A] shrink-0 ml-2">
@@ -677,9 +874,9 @@ export const MessagesPage: React.FC = () => {
 
                             <div className="pt-1 flex items-center justify-center gap-3">
                               <span className="text-[10px] text-[#A4998E]">
-                                {msg.timestamp}
+                                {formatChatTime(msg.timestamp)}
                               </span>
-                              <Link to="/orders">
+                              <Link to={msg.tradeId ? `/trades/${msg.tradeId}` : '/orders'}>
                                 <Button
                                   variant="primary"
                                   size="sm"
@@ -714,7 +911,7 @@ export const MessagesPage: React.FC = () => {
 
                         {/* Status Line: Timestamp, sending, sent, read, or failed + retry */}
                         <div className="flex items-center gap-1.5 mt-1 px-1 text-[10px]">
-                          <span className="text-[#A4998E] font-medium">{msg.timestamp}</span>
+                          <span className="text-[#A4998E] font-medium">{formatChatTime(msg.timestamp)}</span>
 
                           {msg.isMine && (
                             <>

@@ -11,6 +11,8 @@ services:
         value: 3.11.15
       - key: UNIOLX_JWT_SECRET
         generateValue: true
+      - key: PIN_SECRET
+        generateValue: true
       - key: CORS_ORIGINS
         value: https://apeksha-9683.github.io
       - key: RAGOLX_CHROMA_PATH

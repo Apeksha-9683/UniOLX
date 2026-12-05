@@ -7,6 +7,7 @@ import {
   Trade,
   Conversation,
   ChatMessage,
+  SystemCardType,
   NotificationItem,
   ParsedCriterion,
   AIRankedListing,
@@ -690,14 +691,65 @@ export async function getWishlist(): Promise<Listing[]> {
   return memoryListings.filter((l) => l.isWishlisted);
 }
 
+// The real server calls an active trade "Reserved"; the trade screens call it "Pending".
+// It also hands the new PIN back as `pin` when a trade is created. This turns both into the shape the pages use.
+function normalizeTrade(raw: any): Trade {
+  const { pin, ...trade } = raw;
+  return {
+    ...trade,
+    status: trade.status === 'Reserved' ? 'Pending' : trade.status,
+    confirmationPin: trade.confirmationPin || pin || '',
+    expiresAt: trade.expiresAt ?? undefined,
+    completedAt: trade.completedAt ?? undefined,
+    cancelledAt: trade.cancelledAt ?? undefined,
+    conversationId: trade.conversationId ?? undefined
+  } as Trade;
+}
+
+// Demo mode only: put a trade card into the chat for this item (the real server does this by itself)
+function addMockTradeCard(listingId: string, type: SystemCardType, trade: Trade): string | undefined {
+  const conv = memoryConversations.find((c) => c.listingId === listingId);
+  if (!conv) return undefined;
+  const text =
+    type === 'trade_started'
+      ? `Trade started for ${trade.listingTitle}. Meet at ${trade.pickupSpot}. The buyer shows their PIN and the seller types it in.`
+      : type === 'trade_completed'
+      ? `Handover complete for ${trade.listingTitle}. Thanks for trading on campus!`
+      : `The trade for ${trade.listingTitle} was cancelled. The item is available again.`;
+  const activeUser = memoryUser || currentUser;
+  const card: ChatMessage = {
+    id: `msg_card_${Date.now()}_${type}`,
+    conversationId: conv.id,
+    senderId: activeUser.id,
+    text,
+    timestamp: 'Just now',
+    isMine: false,
+    isSystemCard: true,
+    systemCardType: type,
+    tradeId: trade.id,
+    tradeAmount: trade.price,
+    tradePickupSpot: trade.pickupSpot
+  };
+  memoryMessages[conv.id] = [...(memoryMessages[conv.id] || []), card];
+  conv.lastMessage = text;
+  conv.lastMessageTime = 'Just now';
+  return conv.id;
+}
+
+// Tell the bell in the top bar to ask for fresh notifications (used after reading them on the Notifications page)
+export const NOTIFICATIONS_CHANGED_EVENT = 'uniolx:notifications-changed';
+export function notifyNotificationsChanged(): void {
+  window.dispatchEvent(new Event(NOTIFICATIONS_CHANGED_EVENT));
+}
+
 export async function getTrades(): Promise<Trade[]> {
-  if (isBackendConfigured()) return backend.backendGetTrades();
+  if (isBackendConfigured()) return backend.backendGetTrades().then((list) => list.map(normalizeTrade));
   await delay();
   return [...memoryTrades];
 }
 
 export async function getTradeById(id: string): Promise<Trade | null> {
-  if (isBackendConfigured()) return backend.backendGetTrade(id).catch(() => null);
+  if (isBackendConfigured()) return backend.backendGetTrade(id).then(normalizeTrade).catch(() => null);
   await delay();
   const trade = memoryTrades.find((t) => t.id === id);
   return trade ? { ...trade } : null;
@@ -709,7 +761,16 @@ export async function createTrade(data: {
   scheduledTime: string;
   quantity?: number;
 }): Promise<Trade> {
-  if (isBackendConfigured()) return backend.backendCreateTrade({ listing_id: data.listingId, pickup_location: data.pickupSpot });
+  if (isBackendConfigured()) {
+    return backend
+      .backendCreateTrade({
+        listing_id: data.listingId,
+        pickup_location: data.pickupSpot,
+        quantity: data.quantity || 1,
+        scheduled_time: data.scheduledTime
+      })
+      .then(normalizeTrade);
+  }
   await delay(150);
   const listing = memoryListings.find((l) => l.id === data.listingId);
   if (!listing) {
@@ -747,6 +808,10 @@ export async function createTrade(data: {
   memoryTrades.unshift(newTrade);
   listing.status = 'Reserved';
 
+  // Make sure a chat exists for this item, then drop the trade card into it
+  await createOrGetConversation(listing.id);
+  newTrade.conversationId = addMockTradeCard(listing.id, 'trade_started', newTrade);
+
   // Also add notifications for both sides
   memoryNotifications.unshift({
     id: `notif_${Date.now()}`,
@@ -772,7 +837,26 @@ export async function confirmTradePin(
   expired?: boolean;
   unavailable?: boolean;
 }> {
-  if (isBackendConfigured()) return backend.backendConfirmTrade(tradeId, enteredPin).then(() => ({ success: true, message: 'Trade completed, listing marked as sold!' })).catch((e) => ({ success: false, message: e instanceof Error ? e.message : 'Unable to confirm trade' }));
+  if (isBackendConfigured()) {
+    return backend
+      .backendConfirmTrade(tradeId, enteredPin)
+      .then(() => ({ success: true, message: 'Trade completed, listing marked as sold!' }))
+      .catch((e) => {
+        // The server answers with a status code: 423 = locked, 410 = PIN expired, 409/404 = trade not usable,
+        // 400 = wrong PIN with "N attempts left" in the message.
+        const err = e as Error & { status?: number };
+        const message = err instanceof Error && err.message ? err.message : 'Unable to confirm trade';
+        const left = /(\d+) attempts?/.exec(message);
+        return {
+          success: false,
+          message,
+          attemptsLeft: err.status === 423 ? 0 : left ? Number(left[1]) : undefined,
+          locked: err.status === 423,
+          expired: err.status === 410,
+          unavailable: err.status === 409 || err.status === 404
+        };
+      });
+  }
   await delay(200);
   const trade = memoryTrades.find((t) => t.id === tradeId);
   if (!trade) {
@@ -845,6 +929,8 @@ export async function confirmTradePin(
     }
   }
 
+  addMockTradeCard(trade.listingId, 'trade_completed', trade);
+
   // Add completion notification
   memoryNotifications.unshift({
     id: `notif_comp_${Date.now()}`,
@@ -874,6 +960,8 @@ export async function cancelTrade(tradeId: string, reason?: string): Promise<{ s
   if (listing && listing.status === 'Reserved') {
     listing.status = 'Available';
   }
+
+  addMockTradeCard(trade.listingId, 'trade_cancelled', trade);
 
   // Add cancellation notification
   memoryNotifications.unshift({
@@ -955,6 +1043,17 @@ export async function getConversationById(id: string): Promise<Conversation | nu
 
 import { mockSocket } from './mockSocket';
 export { mockSocket };
+
+// Pages use this to know whether they are talking to the real server (true) or the demo data (false)
+export { isBackendConfigured } from './backend';
+
+// Tell the server "I have read this chat" so the other person sees read ticks and our unread badge clears.
+// Demo (mock) mode has nothing to tell, so it does nothing there.
+export async function markConversationRead(conversationId: string): Promise<void> {
+  if (isBackendConfigured()) {
+    await backend.backendMarkConversationRead(conversationId);
+  }
+}
 
 // Save mock replies delivered via mockSocket into in-memory storage
 mockSocket.on<ChatMessage>('message', (incomingMsg) => {
@@ -1082,6 +1181,8 @@ export async function createOrGetConversation(listingId: string): Promise<Conver
     listingPrice: listing.price,
     listingImage: listing.images[0],
     listingStatus: listing.status,
+    buyerId: isSellerViewing ? otherUser.id : activeUser.id,
+    sellerId: listing.seller.id,
     otherUser,
     lastMessage: '',
     lastMessageTime: 'Just now',
