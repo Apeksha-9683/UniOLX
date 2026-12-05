@@ -15,9 +15,6 @@ The backend has two parts:
 | **Pydantic** | `app/schemas.py`, `ragolx/models.py` | Validates incoming API data and defines typed data models such as users, listings, query plans, and RAG responses. |
 | **Pydantic Settings** | `app/config.py`, `ragolx/config.py` | Reads configuration and secrets from environment variables and `.env` files. |
 | **Psycopg 3** | `app/db.py` | Connects Python directly to PostgreSQL and executes SQL queries. `DATABASE_URL` supplies the connection details. |
-| **Alembic** | `backend/alembic/` | Provides database migration commands for evolving the PostgreSQL schema. |
-| **SQLAlchemy** | `app/database.py`, `alembic/env.py` | Supplies the migration/ORM support scaffold. The main API database operations currently use Psycopg and raw SQL directly. |
-| **python-dotenv** | `alembic/env.py` | Loads environment variables from `.env` when running migration commands. |
 
 ## AI and search libraries
 
@@ -43,7 +40,7 @@ The backend has two parts:
 These are built into Python and do not need to be installed separately:
 
 - `json` — reads and writes JSON listing data and token payloads.
-- `hashlib`, `hmac`, `secrets`, and `base64` — password/token/PIN security helpers.
+- `hashlib`, `hmac`, `secrets`, and `base64` — password, login-token and trade-PIN security helpers.
 - `uuid` — creates user, listing, and trade identifiers.
 - `datetime` and `time` — timestamps, expiry checks, and token timing.
 - `pathlib` — portable file and directory paths.

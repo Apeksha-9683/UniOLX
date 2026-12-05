@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { getTrades, cancelTrade, getCurrentUser } from '../api';
+import { formatDateTime } from '../utils/formatDateTime';
 import { Trade, User } from '../types';
 import { StatusBadge } from '../components/ui/StatusBadge';
 import { Button } from '../components/ui/Button';
@@ -9,6 +10,7 @@ import { Skeleton } from '../components/ui/Skeleton';
 import { EmptyState } from '../components/ui/EmptyState';
 import {
   KeyRound,
+  ShoppingBag,
   MapPin,
   Clock,
   ShieldCheck,
@@ -54,8 +56,8 @@ export const OrdersPage: React.FC = () => {
       const res = await cancelTrade(tradeId, 'Cancelled from orders');
       showToast(res.message, 'info');
       await fetchAll();
-    } catch {
-      showToast('Failed to cancel order', 'error');
+    } catch (err) {
+      showToast(err instanceof Error && err.message ? err.message : 'Failed to cancel order', 'error');
     } finally {
       setCancellingTradeId(null);
     }
@@ -164,11 +166,17 @@ export const OrdersPage: React.FC = () => {
               >
                 {/* Left side: Item snapshot & Details */}
                 <div className="flex items-start gap-4 sm:gap-5 min-w-0 flex-1">
-                  <img
-                    src={trade.listingImage}
-                    alt={trade.listingTitle}
-                    className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl object-cover border border-[#EFE6D8] shrink-0"
-                  />
+                  {trade.listingImage ? (
+                    <img
+                      src={trade.listingImage}
+                      alt={trade.listingTitle}
+                      className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl object-cover border border-[#EFE6D8] shrink-0"
+                    />
+                  ) : (
+                    <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-[#FFF3C4] border border-[#EFE6D8] shrink-0 flex items-center justify-center text-[#FF7A1A]">
+                      <ShoppingBag className="w-7 h-7" />
+                    </div>
+                  )}
                   <div className="min-w-0 space-y-1.5 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-[11px] font-mono text-[#8C827A] font-semibold">
@@ -205,7 +213,7 @@ export const OrdersPage: React.FC = () => {
                       </span>
                       <span className="flex items-center gap-1">
                         <Clock className="w-3.5 h-3.5 text-[#8C6500]" />
-                        <span>{trade.scheduledTime}</span>
+                        <span>{formatDateTime(trade.scheduledTime)}</span>
                       </span>
                     </div>
 
@@ -218,7 +226,7 @@ export const OrdersPage: React.FC = () => {
                       <span>·</span>
                       <span className="flex items-center gap-1">
                         <Calendar className="w-3 h-3" />
-                        <span>{trade.createdAt}</span>
+                        <span>{formatDateTime(trade.createdAt)}</span>
                       </span>
                     </div>
                   </div>
@@ -228,7 +236,13 @@ export const OrdersPage: React.FC = () => {
                 <div className="w-full lg:w-auto shrink-0 flex flex-wrap sm:flex-nowrap items-center gap-2.5 pt-3 lg:pt-0 border-t lg:border-t-0 border-[#F2E7D7]">
                   {/* Open Chat Button */}
                   <Link
-                    to={`/messages?listingId=${trade.listingId}`}
+                    to={
+                trade.conversationId
+                  ? `/messages?conv=${trade.conversationId}`
+                  : isBuyer
+                  ? `/messages?listingId=${trade.listingId}`
+                  : '/messages'
+              }
                     className="flex-1 sm:flex-initial"
                   >
                     <Button

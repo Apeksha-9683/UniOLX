@@ -1,35 +1,31 @@
 # ==============================================================================
-# UniOLX Backend — Python Dependencies
-# All packages below are confirmed compatible with Python 3.14
+# UniOLX Backend - Python dependencies
+# Same packages as ../pyproject.toml, for people who prefer:  pip install -r backend/requirements.txt
+# (Run it from the project root.)  Python 3.11, 3.12 or 3.13 is required.
 # ==============================================================================
 
-# --- Web Framework ---
-# FastAPI: builds the API; Uvicorn: runs the server
-fastapi>=0.115.0
-uvicorn[standard]>=0.34.0
+# --- API server ---
+fastapi>=0.115,<1
+uvicorn[standard]>=0.34,<1
+pydantic>=2.9,<3
+pydantic-settings>=2.5,<3
+python-dotenv>=1.0,<2
 
-# --- Settings / Config ---
-# Reads .env files and validates environment variables automatically
-pydantic-settings>=2.7.0
+# --- PostgreSQL driver (the app talks to the database through this) ---
+psycopg[binary]>=3.2,<4
 
-# --- Database (ORM) ---
-# SQLAlchemy 2: modern Python ORM (Object-Relational Mapper)
-# Alembic: manages database schema changes (migrations)
-sqlalchemy>=2.0.41
-alembic>=1.15.0
+# --- Sending the sign-up OTP emails (Brevo) ---
+httpx>=0.27,<1
 
-# --- PostgreSQL Driver ---
-# Psycopg 3 provides the direct PostgreSQL connection layer used by the API.
-psycopg[binary]>=3.2.0
+# --- AI search (Campus Buddy) ---
+chromadb>=0.6,<2
+fastembed>=0.9,<1
+langchain>=0.3,<2
+langchain-core>=0.3,<2
+langchain-openai>=0.3,<2
+langgraph>=0.2,<2
+rich>=13.9,<15
 
-# --- Validation ---
-# Pydantic v2 is used internally by FastAPI for request/response validation
-pydantic>=2.10.0
-
-# --- Development Only ---
-# python-dotenv loads .env files when running scripts directly
-python-dotenv>=1.0.0
-
-# --- HTTP Client ---
-# HTTPX: HTTP client used for Brevo email sending
-httpx>=0.27.0
+# --- Tests and code checks (optional) ---
+pytest>=8.3,<10
+ruff>=0.8,<1

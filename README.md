@@ -39,9 +39,9 @@ Every semester, seniors graduate and leave behind cycles, laptops, textbooks and
 |---|---|---|
 | 🎓 | **College-only access** | Search for your college, sign up with its email, and verify with a 6-digit OTP. Students only ever see listings from their own campus |
 | 🤖 | **Campus Buddy (AI search)** | Describe what you want in your own words. The assistant extracts budget, specs and purpose, then ranks matches with clear reasons like "16 GB RAM ✓, ₹22,000 ✓" |
-| 💬 | **In-app chat** | Real-time buyer–seller messaging tied to each listing, with unread badges and read receipts |
-| 🔐 | **PIN-based trade confirmation** | Payment happens in person. The buyer shares a one-time PIN only after getting the item, and only then does the listing update |
-| 🔔 | **Notifications** | Messages, trade requests, completions and cancellations, live in the app |
+| 💬 | **In-app chat** | Buyer–seller messaging tied to each listing. The open chat refreshes every 3 seconds, with unread badges, read ticks and trade cards (started / completed / cancelled) shown inside the conversation |
+| 🔐 | **PIN-based trade confirmation** | Payment happens in person. The buyer gets a 6-digit PIN (valid 15 minutes) and shares it only after getting the item. The seller types it in, and only then does the listing update |
+| 🔔 | **Notifications** | A bell with an unread count for new messages (one per chat), trade started, completed and cancelled. Each notification opens the right chat or trade |
 | 🏷️ | **Smart listings** | Photos, condition, specs, quantity and campus pickup spots, with Available / Reserved / Sold states |
 | 🧾 | **Orders and profile** | Track pending and completed trades, manage your listings and wishlist |
 
@@ -70,7 +70,7 @@ sequenceDiagram
     end
 ```
 
-**Safeguards:** PINs are generated server-side, stored hashed, limited to 5 attempts, expire automatically, work only for the right seller, and can never be reused. Each trade has its own PIN, and row locking prevents two buyers from claiming the same item.
+**Safeguards:** PINs are 6 digits and made on the server from `PIN_SECRET` plus a random value kept with the trade, so the PIN itself is never stored. Only the buyer can see it (and only while it can still be used). A PIN expires after 15 minutes, 5 wrong tries lock the trade, and the buyer can generate a fresh PIN to unlock it. It works only for the right seller and cannot be reused. Row locking stops two buyers from reserving the same item, and the quantity bought is taken off the listing (it shows Sold only when none are left).
 
 ---
 
@@ -113,7 +113,7 @@ If the AI is unavailable, search falls back to plain keyword filtering, so it ne
 | Backend | FastAPI (Python) |
 | Database | PostgreSQL with pgvector |
 | Auth | JWT, college-email OTP verification |
-| Real-time | WebSockets |
+| Chat updates | Polling (open chat every 3 s, chat list every 10 s, bell every 15 s) |
 | AI | LLM query parsing + embeddings for ranking |
 | Email | Resend or Brevo (HTTP API) |
 | Hosting | Vercel (frontend), Render or Railway (backend) |
@@ -123,7 +123,7 @@ If the AI is unavailable, search falls back to plain keyword filtering, so it ne
 ```mermaid
 flowchart TB
     U[Student browser] --> F[React frontend]
-    F -->|REST + WebSocket| API[FastAPI backend]
+    F -->|REST + polling| API[FastAPI backend]
     API --> DB[(PostgreSQL + pgvector)]
     API --> AI[LLM and embeddings]
     API --> M[Email service]
@@ -147,8 +147,8 @@ flowchart TB
 git clone https://github.com/Apeksha-9683/UniOLX.git
 cd UniOLX
 
-# 2. Install dependencies
-npm install
+# 2. Install dependencies (bun matches the lockfile; plain npm needs --legacy-peer-deps)
+bun install        # or: npm install --legacy-peer-deps
 
 # 3. Start the dev server
 npm run dev
@@ -191,6 +191,20 @@ Run the frontend against it with:
 VITE_API_BASE_URL=http://localhost:8000 npm run dev
 ```
 
+Without `VITE_API_BASE_URL` the website runs in demo mode on mock data, including a pretend auto-replying seller.
+
+### Run the tests
+
+No database is needed. `DATABASE_URL` only has to be set to any value:
+
+```bash
+DATABASE_URL=postgresql://u:p@localhost:5432/x pytest
+npx tsc --noEmit    # type check the website
+npm run build       # production build
+```
+
+`tests/test_chat_trade.py` covers chat, the PIN trade flow, notifications and trade cards.
+
 The first RAG search requires an indexed Chroma collection. Seed the PostgreSQL
 catalog, then run `POST /api/rag/ingest` as `admin@uniolx.local` (the seed
 password is `admin-password-change-me`, and must be changed outside local
@@ -203,14 +217,13 @@ Never commit real keys. Copy `.env.example` to `.env` and fill in:
 
 | Variable | Purpose |
 |---|---|
-| `DATABASE_URL` | PostgreSQL connection string |
-| `JWT_SECRET` | Signs login tokens |
-| `PIN_SECRET` | Hashes and protects trade PINs |
-| `EMAIL_API_KEY` | OTP email provider key |
+| `DATABASE_URL` | Required. PostgreSQL or Supabase connection string |
+| `UNIOLX_JWT_SECRET` | Required in production. Signs login tokens |
+| `PIN_SECRET` | Required in production. Makes and checks trade PINs (falls back to the JWT secret if empty). Changing it makes existing PINs stop working |
+| `CORS_ORIGINS` | Website address(es) allowed to call the API, separated by commas |
+| `EMAIL_API_KEY`, `EMAIL_SENDER` | OTP email provider (Brevo) |
 | `OPENROUTER_API_KEY` | AI search and embedding provider key (backend only) |
-| `DATABASE_URL` | Required PostgreSQL or Supabase connection string |
-| `UNIOLX_JWT_SECRET` | Secret used to sign access tokens |
-| `VITE_API_BASE_URL` | Frontend URL for the FastAPI backend |
+| `VITE_API_BASE_URL` | Website build setting: the address of the FastAPI backend. Leave empty for demo mode |
 | `DEV_MODE` | `true` shows OTPs in the console, never in production |
 
 ---
@@ -255,12 +268,16 @@ The `src/api` layer is the key design choice: pages never touch data directly, s
 - [x] Listings, product pages and sell flow (mock)
 - [x] Buyer–seller chat UI
 - [x] PIN-based trade flow UI
+- [x] Chat on the real server (unread counts, read ticks, polling)
+- [x] Server-side PIN trades with expiry, attempt limit, regenerate and transaction locking
+- [x] Notifications and trade cards connected to chat and trades
+- [x] Automated tests for chat and PIN trades
 - [x] Orders, notifications and profile pages
 - [x] FastAPI backend and PostgreSQL database
 - [ ] Real college directory import and domain verification
 - [ ] Real email OTP delivery
-- [ ] Real-time chat over WebSockets
-- [ ] Server-side PIN trades with transaction locking
+- [ ] Instant chat over WebSockets (chat currently refreshes every few seconds)
+- [ ] Auto-release of reserved items that are never completed
 - [ ] AI search with LLM parsing and semantic ranking
 - [ ] Image uploads and moderation tools
 - [ ] Mobile app / PWA

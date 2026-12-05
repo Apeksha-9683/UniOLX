@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
-import { getTradeById, confirmTradePin, cancelTrade, regenerateTradePin, getCurrentUser } from '../api';
+import { getTradeById, confirmTradePin, cancelTrade, regenerateTradePin, getCurrentUser, isBackendConfigured } from '../api';
+import { formatDateTime } from '../utils/formatDateTime';
 import { Trade, User } from '../types';
 import { Button } from '../components/ui/Button';
 import { StatusBadge } from '../components/ui/StatusBadge';
@@ -8,6 +9,7 @@ import { Skeleton } from '../components/ui/Skeleton';
 import { useToast } from '../components/ui/Toast';
 import {
   KeyRound,
+  ShoppingBag,
   ShieldCheck,
   MapPin,
   Clock,
@@ -83,6 +85,27 @@ export const TradeDetailPage: React.FC = () => {
     return () => clearInterval(interval);
   }, [trade?.expiresAt, trade?.status]);
 
+  // Real server: look for changes every 5 seconds while the trade is still active, so the buyer sees
+  // "completed" as soon as the seller enters the PIN, and the seller sees a fresh PIN timer / unlock after a regenerate.
+  useEffect(() => {
+    if (!isBackendConfigured() || !id || !trade || trade.status !== 'Pending') return;
+    const timer = setInterval(async () => {
+      if (document.hidden) return;
+      try {
+        const fresh = await getTradeById(id);
+        if (!fresh) return;
+        setTrade(fresh);
+        if (fresh.status === 'Completed') setIsSuccess(true);
+        if (fresh.expiresAt) {
+          setTimeLeft(Math.max(0, Math.floor((fresh.expiresAt - Date.now()) / 1000)));
+        }
+      } catch {
+        // ignored, the next check tries again
+      }
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [id, trade?.status]);
+
   if (loading) {
     return (
       <div className="max-w-[640px] w-full mx-auto px-4 sm:px-6 py-8 space-y-6">
@@ -111,7 +134,11 @@ export const TradeDetailPage: React.FC = () => {
   }
 
   const isBuyer = currentUser?.id === trade.buyerId;
-  const isExpired = timeLeft <= 0 && trade.status === 'Pending';
+  const isExpired = trade.status === 'Pending' && !!trade.expiresAt && timeLeft <= 0;
+  const isTradeLocked = trade.isLocked || (trade.attemptsLeft !== undefined && trade.attemptsLeft <= 0);
+  // The server only hands the buyer a PIN while it can still be used, so no PIN = it needs a new one
+  const showPin = trade.status === 'Pending' && !!trade.confirmationPin && !isExpired && !isTradeLocked;
+  const needsNewPin = trade.status === 'Pending' && !showPin;
   const formatTime = (seconds: number) => {
     const mins = Math.floor(seconds / 60);
     const secs = seconds % 60;
@@ -174,6 +201,8 @@ export const TradeDetailPage: React.FC = () => {
       } else {
         setVerificationError(res.message);
         showToast(res.message, 'error');
+        setSellerPinDigits(['', '', '', '', '', '']);
+        pinInputRefs.current[0]?.focus();
         fetchTrade();
       }
     } catch {
@@ -192,8 +221,8 @@ export const TradeDetailPage: React.FC = () => {
       const res = await regenerateTradePin(trade.id);
       showToast(res.message, 'success');
       fetchTrade();
-    } catch {
-      showToast('Failed to regenerate PIN', 'error');
+    } catch (err) {
+      showToast(err instanceof Error && err.message ? err.message : 'Failed to regenerate PIN', 'error');
     } finally {
       setIsRegenerating(false);
     }
@@ -206,8 +235,8 @@ export const TradeDetailPage: React.FC = () => {
       const res = await cancelTrade(trade.id, 'Cancelled by user');
       showToast(res.message, 'info');
       fetchTrade();
-    } catch {
-      showToast('Failed to cancel trade', 'error');
+    } catch (err) {
+      showToast(err instanceof Error && err.message ? err.message : 'Failed to cancel trade', 'error');
     } finally {
       setIsCancelling(false);
     }
@@ -235,11 +264,17 @@ export const TradeDetailPage: React.FC = () => {
 
       {/* Item Summary Card */}
       <div className="bg-white rounded-3xl p-5 sm:p-6 border-2 border-[#EFE6D8] shadow-sm flex items-start gap-4 sm:gap-6">
-        <img
-          src={trade.listingImage}
-          alt={trade.listingTitle}
-          className="w-20 h-20 sm:w-24 sm:h-24 rounded-2xl object-cover border border-[#EFE6D8] shrink-0"
-        />
+        {trade.listingImage ? (
+          <img
+            src={trade.listingImage}
+            alt={trade.listingTitle}
+            className="w-20 h-20 sm:w-24 sm:h-24 rounded-2xl object-cover border border-[#EFE6D8] shrink-0"
+          />
+        ) : (
+          <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-2xl bg-[#FFF3C4] border border-[#EFE6D8] shrink-0 flex items-center justify-center text-[#FF7A1A]">
+            <ShoppingBag className="w-8 h-8" />
+          </div>
+        )}
         <div className="min-w-0 flex-1 space-y-1.5">
           <div className="flex items-center gap-2">
             <span className="text-[11px] font-black text-[#8C6500] bg-[#FFF3C4] px-2.5 py-0.5 rounded-full">
@@ -265,7 +300,7 @@ export const TradeDetailPage: React.FC = () => {
             </span>
             <span className="flex items-center gap-1">
               <Clock className="w-3.5 h-3.5 text-[#8C6500]" />
-              <span>{trade.scheduledTime}</span>
+              <span>{formatDateTime(trade.scheduledTime)}</span>
             </span>
           </div>
 
@@ -276,7 +311,13 @@ export const TradeDetailPage: React.FC = () => {
                 : `Buyer: ${trade.buyerName} (${trade.buyerCollege})`}
             </span>
             <Link
-              to={`/messages?listingId=${trade.listingId}`}
+              to={
+                trade.conversationId
+                  ? `/messages?conv=${trade.conversationId}`
+                  : isBuyer
+                  ? `/messages?listingId=${trade.listingId}`
+                  : '/messages'
+              }
               className="text-[#FF7A1A] font-bold hover:underline flex items-center gap-1"
             >
               <MessageSquare className="w-3.5 h-3.5" />
@@ -301,43 +342,65 @@ export const TradeDetailPage: React.FC = () => {
             </p>
           </div>
 
-          {/* Large 6-digit PIN in rounded boxes */}
-          <div className="flex items-center justify-center gap-2 sm:gap-3 py-2">
-            {trade.confirmationPin.split('').map((digit, idx) => (
-              <div
-                key={idx}
-                className="w-11 h-14 sm:w-14 sm:h-16 rounded-2xl bg-[#FFF8EC] border-2 border-[#FFC72C] flex items-center justify-center font-mono font-black text-2xl sm:text-3xl text-[#1F1A17] shadow-inner select-all"
+          {showPin ? (
+            <>
+            {/* Large 6-digit PIN in rounded boxes */}
+            <div className="flex items-center justify-center gap-2 sm:gap-3 py-2">
+              {trade.confirmationPin.split('').map((digit, idx) => (
+                <div
+                  key={idx}
+                  className="w-11 h-14 sm:w-14 sm:h-16 rounded-2xl bg-[#FFF8EC] border-2 border-[#FFC72C] flex items-center justify-center font-mono font-black text-2xl sm:text-3xl text-[#1F1A17] shadow-inner select-all"
+                >
+                  {digit}
+                </div>
+              ))}
+            </div>
+
+            <div className="flex justify-center">
+              <button
+                onClick={() => handleCopyPin(trade.confirmationPin)}
+                className="inline-flex items-center gap-1.5 text-xs font-bold text-[#8C6500] hover:text-[#1F1A17] bg-[#FFF8EC] px-3 py-1.5 rounded-full border border-[#EFE6D8] transition-colors cursor-pointer"
               >
-                {digit}
-              </div>
-            ))}
-          </div>
+                <Copy className="w-3.5 h-3.5" />
+                <span>Copy PIN</span>
+              </button>
+            </div>
 
-          <div className="flex justify-center">
-            <button
-              onClick={() => handleCopyPin(trade.confirmationPin)}
-              className="inline-flex items-center gap-1.5 text-xs font-bold text-[#8C6500] hover:text-[#1F1A17] bg-[#FFF8EC] px-3 py-1.5 rounded-full border border-[#EFE6D8] transition-colors cursor-pointer"
-            >
-              <Copy className="w-3.5 h-3.5" />
-              <span>Copy PIN</span>
-            </button>
-          </div>
-
-          {/* Safety Tip Banner */}
-          <div className="p-4 rounded-2xl bg-[#FFF3C4] border border-[#FFD966] flex items-start gap-3 text-xs text-[#8C6500]">
-            <Lock className="w-4 h-4 text-[#FF7A1A] shrink-0 mt-0.5" />
-            <p className="leading-relaxed">
-              <strong>Campus Safety Protocol:</strong> Never share this PIN via message or phone. The seller enters this PIN on their device to complete the handover and mark the item sold.
-            </p>
-          </div>
+            {/* Safety Tip Banner */}
+            <div className="p-4 rounded-2xl bg-[#FFF3C4] border border-[#FFD966] flex items-start gap-3 text-xs text-[#8C6500]">
+              <Lock className="w-4 h-4 text-[#FF7A1A] shrink-0 mt-0.5" />
+              <p className="leading-relaxed">
+                <strong>Campus Safety Protocol:</strong> Never share this PIN via message or phone. The seller enters this PIN on their device to complete the handover and mark the item sold.
+              </p>
+            </div>
+            </>
+          ) : trade.status === 'Pending' ? (
+            /* PIN cannot be shown: it expired, the trade got locked, or it is an older trade without a viewable PIN */
+            <div className="p-4 rounded-2xl bg-[#FDE8E8] border border-[#F8B4B4] flex items-start gap-3 text-xs text-[#9B1C1C]">
+              <ShieldAlert className="w-5 h-5 text-[#E5383B] shrink-0 mt-0.5" />
+              <p className="leading-relaxed">
+                {isTradeLocked ? (
+                  <><strong>Trade locked.</strong> Too many wrong PINs were typed, so for safety the PIN is hidden. Tap <strong>Regenerate PIN</strong> to unlock with a fresh one.</>
+                ) : isExpired ? (
+                  <><strong>PIN expired.</strong> Tap <strong>Regenerate PIN</strong> to get a fresh 6-digit code.</>
+                ) : (
+                  <><strong>No PIN to show.</strong> Tap <strong>Regenerate PIN</strong> to get a fresh 6-digit code.</>
+                )}
+              </p>
+            </div>
+          ) : null}
 
           {/* Expiry Countdown & Actions */}
           {trade.status === 'Pending' && (
             <div className="pt-2 border-t border-[#F2E7D7] flex flex-col sm:flex-row items-center justify-between gap-4">
               <div className="flex items-center gap-2 text-xs">
                 <Clock className="w-4 h-4 text-[#8C827A]" />
-                {isExpired ? (
+                {isTradeLocked ? (
+                  <span className="text-[#E5383B] font-bold">Trade is locked</span>
+                ) : isExpired ? (
                   <span className="text-[#E5383B] font-bold">PIN has expired</span>
+                ) : !trade.confirmationPin ? (
+                  <span className="text-[#6B625A]">No active PIN</span>
                 ) : (
                   <span className="text-[#6B625A]">
                     Code expires in: <strong className="text-[#1F1A17] font-mono">{formatTime(timeLeft)}</strong>
@@ -346,7 +409,7 @@ export const TradeDetailPage: React.FC = () => {
               </div>
 
               <div className="flex items-center gap-3 w-full sm:w-auto">
-                {isExpired ? (
+                {needsNewPin ? (
                   <Button
                     variant="primary"
                     size="sm"
@@ -443,13 +506,14 @@ export const TradeDetailPage: React.FC = () => {
                 </Link>
               </div>
             </div>
-          ) : trade.isLocked || (trade.attemptsLeft !== undefined && trade.attemptsLeft <= 0) ? (
+          ) : trade.status === 'Pending' && isTradeLocked ? (
             /* Locked State */
             <div className="p-6 rounded-3xl bg-[#FDE8E8] border-2 border-[#F8B4B4] text-center space-y-2">
               <ShieldAlert className="w-8 h-8 text-[#E5383B] mx-auto" />
               <h3 className="font-black text-base text-[#9B1C1C]">Trade Locked</h3>
               <p className="text-xs text-[#9B1C1C] max-w-sm mx-auto">
-                Too many incorrect attempts (5/5). For campus security, this trade has been locked.
+                Too many incorrect attempts (5/5). For campus security, this trade is locked. Ask the buyer to tap
+                &quot;Regenerate PIN&quot; on their screen to unlock it, or cancel the trade.
               </p>
               <div className="pt-2">
                 <Button
@@ -503,6 +567,13 @@ export const TradeDetailPage: React.FC = () => {
                   ))}
                 </div>
               </div>
+
+              {isExpired && (
+                <div className="p-3 rounded-2xl bg-[#FFF3C4] border border-[#FFD966] text-center text-xs font-bold text-[#8C6500] flex items-center justify-center gap-2">
+                  <Clock className="w-4 h-4 shrink-0" />
+                  <span>This PIN has expired. Ask the buyer to tap &quot;Regenerate PIN&quot; and give you the new one.</span>
+                </div>
+              )}
 
               {/* Status or Error Display */}
               {verificationError && (
