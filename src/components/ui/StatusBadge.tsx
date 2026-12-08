@@ -26,6 +26,13 @@ export const StatusBadge: React.FC<StatusBadgeProps> = ({
     ListingStatus,
     { label: string; bg: string; text: string; border: string; icon: React.ReactNode }
   > = {
+    Inactive: {
+      label: 'Inactive',
+      bg: 'bg-[#F3F0EB]',
+      text: 'text-[#6B625A]',
+      border: 'border-[#D9D1C6]',
+      icon: <Ban className="w-3.5 h-3.5" />
+    },
     Available: {
       label: 'Available',
       bg: 'bg-[#FFF9E6]',

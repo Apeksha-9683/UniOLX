@@ -6,6 +6,8 @@ export interface CampusBuddySearchProps {
   initialQuery?: string;
   placeholder?: string;
   compact?: boolean;
+  overlay?: boolean;
+  campusName?: string;
   className?: string;
 }
 
@@ -14,6 +16,8 @@ export const CampusBuddySearch: React.FC<CampusBuddySearchProps> = ({
   initialQuery = '',
   placeholder = "Ask Campus Buddy in plain words: 'Need a cheap gear cycle under 4000 near Cauvery hostel'...",
   compact = false,
+  overlay = false,
+  campusName,
   className = ''
 }) => {
   const [query, setQuery] = useState(initialQuery);
@@ -60,6 +64,41 @@ export const CampusBuddySearch: React.FC<CampusBuddySearchProps> = ({
     }
   };
 
+  if (overlay) {
+    return (
+      <section className={`space-y-5 ${className}`}>
+        <div className="flex items-start gap-3 sm:gap-4">
+          <div className="shrink-0 flex h-11 w-11 items-center justify-center rounded-xl bg-[#FFF0D4] text-[#B45309] border border-[#F4D5A5]">
+            <Sparkles className="h-5 w-5" />
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <h4 className="text-lg font-semibold text-[#1F1A17]">Find your next campus find</h4>
+              {campusName && <span className="inline-flex items-center gap-1.5 rounded-full border border-[#E8DFD3] bg-[#FFF8EC] px-2.5 py-1 text-xs font-medium text-[#80511F]"><Compass className="h-3.5 w-3.5 shrink-0" />{campusName}</span>}
+            </div>
+            <p className="mt-1 text-sm leading-relaxed text-[#6B625A]">Describe what you need, your budget, or a preferred pickup location. English and Hinglish are welcome.</p>
+          </div>
+        </div>
+        <form onSubmit={handleSubmit} className="space-y-3">
+          <label htmlFor="buddy-overlay-query" className="block text-sm font-semibold text-[#1F1A17]">What are you looking for?</label>
+          <div className="rounded-2xl border border-[#D9CFC1] bg-[#FFFBF2] focus-within:border-[#FF7A1A] focus-within:ring-2 focus-within:ring-[#FF7A1A]/20 transition-colors overflow-hidden">
+            <textarea id="buddy-overlay-query" rows={3} value={query} onChange={e => setQuery(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); handleSubmit(e); } }} placeholder="e.g. A scientific calculator under ₹1,000 for my engineering lab" className="block w-full min-h-[100px] resize-y bg-transparent border-0 shadow-none outline-none focus:outline-none focus:ring-0 px-4 py-3 text-base leading-relaxed text-[#1F1A17] placeholder-[#8C827A] chat-inner-textarea" />
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <span className="text-xs text-[#6B625A]">Enter to search · Shift + Enter for a new line</span>
+            <button type="submit" disabled={!query.trim()} className="inline-flex w-full sm:w-auto min-h-11 items-center justify-center gap-2 rounded-xl bg-[#C65008] px-5 py-3 text-sm font-semibold text-white shadow-sm hover:bg-[#A94307] disabled:opacity-45 disabled:cursor-not-allowed transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C65008]">Ask Buddy <ArrowRight className="h-4 w-4" /></button>
+          </div>
+        </form>
+        <div className="border-t border-[#E8DFD3] pt-4">
+          <div className="mb-3 flex flex-wrap items-baseline justify-between gap-1"><h5 className="text-sm font-semibold text-[#1F1A17]">Try a suggestion</h5><span className="text-xs text-[#6B625A]">Choose one to search</span></div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            {samplePrompts.map(p => <button key={p} type="button" onClick={() => handlePromptClick(p)} className="flex min-h-11 items-center justify-between gap-2 rounded-xl border border-[#E8DFD3] bg-white px-3 py-2.5 text-left text-sm leading-snug text-[#554C44] hover:border-[#FF7A1A] hover:bg-[#FFF8EC] transition-colors focus-visible:outline-2 focus-visible:outline-[#C65008]"><span>{p}</span><ArrowRight className="h-3.5 w-3.5 shrink-0 text-[#A75A20]" /></button>)}
+          </div>
+        </div>
+      </section>
+    );
+  }
+
   if (compact) {
     return (
       <form onSubmit={handleSubmit} className={`relative flex items-center w-full ${className}`}>
@@ -104,7 +143,7 @@ export const CampusBuddySearch: React.FC<CampusBuddySearchProps> = ({
 
   return (
     <div
-      className={`relative w-full max-w-3xl mx-auto rounded-3xl p-1 bg-gradient-to-r from-[#FFC72C] via-[#FF9E2C] to-[#FF7A1A] shadow-xl shadow-[#FFC72C]/20 ${className}`}
+      className={`relative w-full max-w-3xl mx-auto rounded-2xl p-1 bg-gradient-to-r from-[#FFC72C] via-[#FF9E2C] to-[#FF7A1A] shadow-xl shadow-[#FFC72C]/20 ${className}`}
     >
       <div className="bg-white rounded-[22px] p-4 sm:p-6 backdrop-blur-md">
         {/* Campus Buddy Header Pill */}

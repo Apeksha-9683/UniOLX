@@ -1,3 +1,4 @@
+import { ListingImage } from '../components/ui/ListingImage';
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useSearchParams, Link, useNavigate } from 'react-router-dom';
 import {
@@ -35,7 +36,6 @@ import {
   Ban,
   MessageSquare,
   Sparkles,
-  ShoppingBag,
   Info
 } from 'lucide-react';
 
@@ -88,6 +88,39 @@ export const MessagesPage: React.FC = () => {
 
   // Real-time typing state
   const [otherIsTyping, setOtherIsTyping] = useState(false);
+  const [socketConnected, setSocketConnected] = useState(false);
+  useEffect(() => {
+    if (!useRealBackend) return;
+    const token = localStorage.getItem('campus_mart_token');
+    if (!token) return;
+    const api = new URL((import.meta.env.DEV && import.meta.env.VITE_API_BASE_URL) || window.location.origin, window.location.origin);
+    api.protocol = api.protocol === 'https:' ? 'wss:' : 'ws:';
+    api.pathname = '/api/ws/chat';
+    api.search = ''; api.hash = '';
+    let stopped = false;
+    let socket: WebSocket | undefined;
+    let retry: ReturnType<typeof setTimeout>;
+    function connect() {
+      if (stopped) return;
+      socket = new WebSocket(api.toString());
+      socket.onopen = () => socket?.send(token!);
+      socket.onmessage = ({data}) => {
+        try {
+          const message = JSON.parse(data);
+          if (message.type === 'ready') setSocketConnected(true);
+          if (message.type === 'chat_changed') window.dispatchEvent(new Event('uniolx:chat-changed'));
+        } catch { /* Ignore invalid event frames. */ }
+      };
+      socket.onclose = () => {
+        if (stopped) return;
+        setSocketConnected(false);
+        retry = setTimeout(connect, 5000);
+      };
+    }
+    connect();
+    return () => { stopped = true; clearTimeout(retry); socket?.close(); };
+  }, [useRealBackend, user?.id]);
+
 
   // Auto-scroll and new messages notification
   const chatScrollContainerRef = useRef<HTMLDivElement>(null);
@@ -323,7 +356,9 @@ export const MessagesPage: React.FC = () => {
       if (!document.hidden) checkForNewMessages();
     };
     document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('uniolx:chat-changed', onVisible);
     return () => {
+      window.removeEventListener('uniolx:chat-changed', onVisible);
       cancelled = true;
       clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisible);
@@ -354,7 +389,9 @@ export const MessagesPage: React.FC = () => {
       if (!document.hidden) refreshList();
     };
     document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('uniolx:chat-changed', onVisible);
     return () => {
+      window.removeEventListener('uniolx:chat-changed', onVisible);
       clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisible);
     };
@@ -541,14 +578,14 @@ export const MessagesPage: React.FC = () => {
   });
 
   return (
-    <div className="w-full h-full min-h-0 max-h-full flex flex-col overflow-hidden bg-[#FFFDF9] md:p-3 lg:p-4">
+    <div className="w-full h-full min-h-0 max-h-full flex flex-col overflow-hidden bg-cream md:p-3 lg:p-4">
       {/* Main 2-Panel Card */}
-      <div className="max-w-7xl mx-auto w-full h-full min-h-0 max-h-full flex-1 bg-white md:rounded-3xl md:border-2 md:border-[#EFE6D8] md:shadow-xs overflow-hidden flex flex-col md:flex-row">
+      <div className="max-w-7xl mx-auto w-full h-full min-h-0 max-h-full flex-1 bg-white md:rounded-2xl md:border md:border-[#EFE6D8] md:shadow-xs overflow-hidden flex flex-col md:flex-row">
         {/* ============================================================ */}
         {/* LEFT COLUMN: Conversation List                                */}
         {/* ============================================================ */}
         <div
-          className={`w-full md:w-80 lg:w-96 md:shrink-0 md:border-r-2 md:border-[#EFE6D8] flex flex-col h-full min-h-0 max-h-full bg-[#FFFDF9] overflow-hidden ${
+          className={`w-full md:w-80 lg:w-96 md:shrink-0 md:border-r md:border-[#EFE6D8] flex flex-col h-full min-h-0 max-h-full bg-cream overflow-hidden ${
             showMobileChat ? 'hidden md:flex' : 'flex'
           }`}
         >
@@ -560,13 +597,13 @@ export const MessagesPage: React.FC = () => {
                   <MessageSquare className="w-4 h-4" />
                 </div>
                 <div>
-                  <h1 className="text-sm font-black text-[#1F1A17] tracking-tight">Messages</h1>
+                  <h1 className="text-sm font-semibold text-[#1F1A17] tracking-tight">Messages</h1>
                   <p className="text-[10px] text-[#8C6500] font-semibold">Campus Peer Chats</p>
                 </div>
               </div>
 
               <div className="flex items-center gap-1.5">
-                <span className="bg-[#FF7A1A] text-white px-2 py-0.5 rounded-full text-[10px] font-black">
+                <span className="bg-[#FF7A1A] text-white px-2 py-0.5 rounded-full text-[10px] font-semibold">
                   {conversations.length}
                 </span>
                 <Link
@@ -622,8 +659,8 @@ export const MessagesPage: React.FC = () => {
                         className="w-10 h-10 rounded-2xl bg-[#FFF3C4] border-2 border-white shadow-xs object-cover"
                       />
                       {conv.listingImage && (
-                        <img
-                          src={conv.listingImage}
+                        <ListingImage
+                          listing={{title:conv.listingTitle, images:[conv.listingImage]}}
                           alt={conv.listingTitle}
                           className="w-4 h-4 rounded-md object-cover border border-white absolute -bottom-1 -right-1 shadow-xs"
                         />
@@ -634,7 +671,7 @@ export const MessagesPage: React.FC = () => {
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center justify-between gap-1">
                         <div className="flex items-center gap-1 min-w-0">
-                          <span className="text-xs font-black text-[#1F1A17] truncate">
+                          <span className="text-xs font-semibold text-[#1F1A17] truncate">
                             {conv.otherUser.name}
                           </span>
                           {conv.otherUser.isVerified && (
@@ -654,7 +691,7 @@ export const MessagesPage: React.FC = () => {
                         <p className="font-bold text-[#FF7A1A] truncate">
                           {conv.listingTitle}
                         </p>
-                        <span className="font-black text-[#1F1A17] shrink-0">
+                        <span className="font-semibold text-[#1F1A17] shrink-0">
                           ₹{conv.listingPrice.toLocaleString('en-IN')}
                         </span>
                       </div>
@@ -665,7 +702,7 @@ export const MessagesPage: React.FC = () => {
                           {conv.lastMessage}
                         </p>
                         {conv.unreadCount > 0 && (
-                          <span className="shrink-0 bg-[#E5383B] text-white text-[10px] font-black w-4 h-4 rounded-full flex items-center justify-center shadow-xs animate-pulse">
+                          <span className="shrink-0 bg-[#E5383B] text-white text-[10px] font-semibold w-4 h-4 rounded-full flex items-center justify-center shadow-xs animate-pulse">
                             {conv.unreadCount}
                           </span>
                         )}
@@ -727,24 +764,14 @@ export const MessagesPage: React.FC = () => {
                     className="shrink-0 relative group"
                     title="View item details"
                   >
-                    {selectedConv.listingImage ? (
-                      <img
-                        src={selectedConv.listingImage}
-                        alt={selectedConv.listingTitle}
-                        className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl sm:rounded-2xl object-cover border-2 border-[#EFE6D8] group-hover:border-[#FF7A1A] transition-colors"
-                      />
-                    ) : (
-                      <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl sm:rounded-2xl bg-[#FFF3C4] border-2 border-[#EFE6D8] group-hover:border-[#FF7A1A] transition-colors flex items-center justify-center text-[#FF7A1A]">
-                        <ShoppingBag className="w-5 h-5" />
-                      </div>
-                    )}
+                    <ListingImage listing={{title:selectedConv.listingTitle, images:[selectedConv.listingImage]}} className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl sm:rounded-2xl object-cover border border-[#E8DFD3] group-hover:border-[#FF7A1A] transition-colors"/>
                   </Link>
 
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5">
                       <Link
                         to={`/listing/${selectedConv.listingId}`}
-                        className="font-black text-xs sm:text-sm text-[#1F1A17] truncate hover:text-[#FF7A1A] transition-colors flex items-center gap-1"
+                        className="font-semibold text-xs sm:text-sm text-[#1F1A17] truncate hover:text-[#FF7A1A] transition-colors flex items-center gap-1"
                       >
                         <span className="truncate">{selectedConv.listingTitle}</span>
                         <ExternalLink className="w-3 h-3 text-[#A4998E] shrink-0" />
@@ -753,7 +780,7 @@ export const MessagesPage: React.FC = () => {
                     </div>
 
                     <div className="flex items-center gap-2 text-xs text-[#6B625A] mt-0.5">
-                      <span className="font-black text-[#1F1A17]">
+                      <span className="font-semibold text-[#1F1A17]">
                         ₹{selectedConv.listingPrice.toLocaleString('en-IN')}
                       </span>
                       <span>·</span>
@@ -840,7 +867,7 @@ export const MessagesPage: React.FC = () => {
                       return (
                         <div key={msg.id} className="py-2 flex justify-center">
                           <div className="w-full max-w-md bg-[#FFF8EC] rounded-2xl p-4 border-2 border-[#FFD966] text-center shadow-xs space-y-2">
-                            <div className="flex items-center justify-center gap-1.5 text-xs font-black uppercase tracking-wider">
+                            <div className="flex items-center justify-center gap-1.5 text-xs font-semibold uppercase tracking-wider">
                               {msg.systemCardType === 'trade_completed' ? (
                                 <>
                                   <CheckCircle2 className="w-4 h-4 text-[#10B981]" />
@@ -903,7 +930,7 @@ export const MessagesPage: React.FC = () => {
                           className={`max-w-[70%] rounded-2xl px-3.5 sm:px-4 py-2 sm:py-2.5 text-xs sm:text-sm leading-relaxed shadow-xs transition-all break-words [word-break:break-word] overflow-hidden ${
                             msg.isMine
                               ? 'bg-[#FFC72C] text-[#1F1A17] font-medium rounded-tr-none border border-[#FFB703]'
-                              : 'bg-white text-[#1F1A17] font-medium rounded-tl-none border-2 border-[#EFE6D8]'
+                              : 'bg-white text-[#1F1A17] font-medium rounded-tl-none border border-[#E8DFD3]'
                           } ${msg.status === 'failed' ? 'border-[#E5383B] bg-[#FDE8E8]' : ''}`}
                         >
                           <p className="whitespace-pre-wrap break-words [word-break:break-word]">{msg.text}</p>
@@ -973,7 +1000,7 @@ export const MessagesPage: React.FC = () => {
                         <ShieldCheck className="w-3.5 h-3.5 text-[#10B981]" />
                         <span>Verified Student · {selectedConv.otherUser.college}</span>
                       </div>
-                      <h2 className="text-lg sm:text-xl font-black text-[#1F1A17] tracking-tight">
+                      <h2 className="text-lg sm:text-xl font-semibold text-[#1F1A17] tracking-tight">
                         Say hello to {selectedConv.otherUser.name.split(' ')[0]} and ask about this {selectedConv.listingTitle.length > 32 ? selectedConv.listingTitle.slice(0, 28) + '...' : selectedConv.listingTitle}
                       </h2>
                       <p className="text-xs text-[#6B625A] max-w-sm mx-auto leading-relaxed">
@@ -1000,7 +1027,7 @@ export const MessagesPage: React.FC = () => {
                               setInputText(promptText);
                               textareaRef.current?.focus();
                             }}
-                            className="text-xs bg-[#FFF8EC] hover:bg-[#FFEECB] hover:border-[#FF7A1A]/40 border-2 border-[#EFE6D8] text-[#1F1A17] font-bold px-3.5 py-2 rounded-2xl cursor-pointer transition-all active:scale-95 shadow-2xs"
+                            className="text-xs bg-[#FFF8EC] hover:bg-[#FFEECB] hover:border-[#FF7A1A]/40 border border-[#E8DFD3] text-[#1F1A17] font-bold px-3.5 py-2 rounded-2xl cursor-pointer transition-all active:scale-95 shadow-2xs"
                           >
                             "{promptText}"
                           </button>
@@ -1036,7 +1063,7 @@ export const MessagesPage: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => scrollToBottom('smooth')}
-                    className="pointer-events-auto bg-[#FF7A1A] text-white text-xs font-black px-4 py-1.5 rounded-full shadow-lg shadow-[#FF7A1A]/30 flex items-center gap-1.5 hover:bg-[#E86707] transition-all cursor-pointer animate-bounce"
+                    className="pointer-events-auto bg-[#FF7A1A] text-white text-xs font-semibold px-4 py-1.5 rounded-full shadow-lg shadow-[#FF7A1A]/30 flex items-center gap-1.5 hover:bg-[#E86707] transition-all cursor-pointer animate-bounce"
                   >
                     <span>New messages</span>
                     <ChevronDown className="w-4 h-4" />
@@ -1051,7 +1078,7 @@ export const MessagesPage: React.FC = () => {
                     e.preventDefault();
                     handleSendMessage();
                   }}
-                  className="flex items-end gap-2 sm:gap-2.5 bg-[#FFFBF2] border border-[#E8DFD3] focus-within:border-[#FF7A1A] focus-within:ring-4 focus-within:ring-[#FF7A1A]/[0.18] focus-within:bg-white rounded-3xl p-1.5 sm:p-2 transition-all duration-200"
+                  className="flex items-end gap-2 sm:gap-2.5 bg-[#FFFBF2] border border-[#E8DFD3] focus-within:border-[#FF7A1A] focus-within:ring-4 focus-within:ring-[#FF7A1A]/[0.18] focus-within:bg-white rounded-2xl p-1.5 sm:p-2 transition-all duration-200"
                 >
                   <textarea
                     ref={textareaRef}
@@ -1080,7 +1107,7 @@ export const MessagesPage: React.FC = () => {
 
                 <div className="flex items-center justify-between text-[10px] sm:text-[11px] text-[#8C827A] px-2 pt-1.5">
                   <span>Enter to send · Shift+Enter adds new line</span>
-                  <span className="hidden sm:inline">Mock WebSocket Real-Time Active</span>
+                  <span className="hidden sm:inline">{useRealBackend ? (socketConnected ? 'Live WebSocket connected' : 'Live chat · polling fallback') : 'Demo chat'}</span>
                 </div>
               </div>
             </>

@@ -1,3 +1,4 @@
+import { ListingImage } from '../components/ui/ListingImage';
 import React, { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { getTrades, cancelTrade, getCurrentUser } from '../api';
@@ -10,7 +11,6 @@ import { Skeleton } from '../components/ui/Skeleton';
 import { EmptyState } from '../components/ui/EmptyState';
 import {
   KeyRound,
-  ShoppingBag,
   MapPin,
   Clock,
   ShieldCheck,
@@ -83,7 +83,7 @@ export const OrdersPage: React.FC = () => {
             <KeyRound className="w-3.5 h-3.5 text-[#FF7A1A]" />
             <span>PIN-Secured Handover</span>
           </div>
-          <h1 className="text-2xl sm:text-3xl font-black text-[#1F1A17] tracking-tight">
+          <h1 className="text-2xl sm:text-3xl font-semibold text-[#1F1A17] tracking-tight">
             My Campus Orders
           </h1>
           <p className="text-xs sm:text-sm text-[#6B625A] mt-1">
@@ -105,7 +105,7 @@ export const OrdersPage: React.FC = () => {
         </div>
         <div className="space-y-0.5">
           <h3 className="font-extrabold text-xs sm:text-sm text-[#1F1A17]">
-            How Campus Mart 6-Digit PIN Security Works
+            How UniOLX 6-Digit PIN Security Works
           </h3>
           <p className="text-xs text-[#6B625A] leading-relaxed">
             <strong>Buyers:</strong> Share your 6-digit PIN only after inspecting the item in person at the campus spot and paying.
@@ -137,7 +137,7 @@ export const OrdersPage: React.FC = () => {
             >
               <span>{tab.label}</span>
               <span
-                className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
+                className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
                   isActive ? 'bg-white/20 text-white' : 'bg-[#FFF3C4] text-[#8C6500]'
                 }`}
               >
@@ -162,21 +162,11 @@ export const OrdersPage: React.FC = () => {
             return (
               <div
                 key={trade.id}
-                className="bg-white rounded-3xl p-5 sm:p-6 border-2 border-[#EFE6D8] shadow-sm flex flex-col lg:flex-row items-start lg:items-center justify-between gap-6 hover:border-[#FFC72C] transition-all"
+                className="bg-white rounded-2xl p-5 sm:p-6 border border-[#E8DFD3] shadow-sm flex flex-col lg:flex-row items-start lg:items-center justify-between gap-6 hover:border-[#FFC72C] transition-all"
               >
                 {/* Left side: Item snapshot & Details */}
                 <div className="flex items-start gap-4 sm:gap-5 min-w-0 flex-1">
-                  {trade.listingImage ? (
-                    <img
-                      src={trade.listingImage}
-                      alt={trade.listingTitle}
-                      className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl object-cover border border-[#EFE6D8] shrink-0"
-                    />
-                  ) : (
-                    <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-[#FFF3C4] border border-[#EFE6D8] shrink-0 flex items-center justify-center text-[#FF7A1A]">
-                      <ShoppingBag className="w-7 h-7" />
-                    </div>
-                  )}
+                  <ListingImage listing={{title:trade.listingTitle, images:[trade.listingImage]}} className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl object-cover border border-[#EFE6D8] shrink-0"/>
                   <div className="min-w-0 space-y-1.5 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-[11px] font-mono text-[#8C827A] font-semibold">
@@ -184,7 +174,7 @@ export const OrdersPage: React.FC = () => {
                       </span>
                       {/* Role Badge: Buying / Selling */}
                       <span
-                        className={`text-[10px] font-black uppercase px-2.5 py-0.5 rounded-full tracking-wide ${
+                        className={`text-[10px] font-semibold uppercase px-2.5 py-0.5 rounded-full tracking-wide ${
                           isBuyer
                             ? 'bg-[#FFF3C4] text-[#8C6500] border border-[#FFD966]'
                             : 'bg-[#DEF7EC] text-[#03543F] border border-[#84E1BC]'
@@ -201,7 +191,7 @@ export const OrdersPage: React.FC = () => {
                     </h3>
 
                     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[#6B625A]">
-                      <span className="font-black text-[#1F1A17] text-sm">
+                      <span className="font-semibold text-[#1F1A17] text-sm">
                         ₹{trade.price.toLocaleString('en-IN')}
                         {trade.quantity && trade.quantity > 1 && (
                           <span className="text-xs font-normal text-[#6B625A]"> ({trade.quantity} units)</span>

@@ -1,6 +1,6 @@
 export type ListingCondition = 'Like New' | 'Good' | 'Fair' | 'Heavily Used';
 
-export type ListingStatus = 'Available' | 'Reserved' | 'Sold' | 'Pending' | 'Completed' | 'Cancelled';
+export type ListingStatus = 'Available' | 'Reserved' | 'Sold' | 'Pending' | 'Completed' | 'Cancelled' | 'Inactive';
 
 export type ListingCategory =
   | 'Textbooks'

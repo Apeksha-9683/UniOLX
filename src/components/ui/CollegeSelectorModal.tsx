@@ -36,7 +36,7 @@ export const CollegeSelectorModal: React.FC<CollegeSelectorModalProps> = ({
       isOpen={isOpen}
       onClose={onClose}
       title="Select Your College"
-      subtitle="Campus Mart is exclusive to verified campus communities"
+      subtitle="UniOLX is exclusive to verified campus communities"
       maxWidth="lg"
     >
       <div className="space-y-4">

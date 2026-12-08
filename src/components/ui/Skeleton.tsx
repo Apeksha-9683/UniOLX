@@ -25,7 +25,7 @@ export const Skeleton: React.FC<SkeletonProps> = ({
       return (
         <div
           key={index}
-          className="bg-white rounded-3xl border-2 border-[#EFE6D8] p-4 flex flex-col gap-3 animate-pulse"
+          className="bg-white rounded-3xl border border-[#E8DFD3] p-4 flex flex-col gap-3 animate-pulse"
         >
           <div className="aspect-[4/3] w-full rounded-2xl bg-[#F0E6D8]" />
           <div className="h-4 w-1/3 rounded-full bg-[#F0E6D8]" />

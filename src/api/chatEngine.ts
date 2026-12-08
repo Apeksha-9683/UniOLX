@@ -89,12 +89,12 @@ export function generateRuleBasedReply(params: GenerateReplyParams): string {
   ) {
     if (isUserSeller) {
       possibleReplies.push(
-        "Understood! When we meet, I'll inspect the item first and enter the PIN in Campus Mart to confirm the handover. I won't share the PIN in chat.",
+        "Understood! When we meet, I'll inspect the item first and enter the PIN in UniOLX to confirm the handover. I won't share the PIN in chat.",
         "Sounds good! We can complete the payment in person after I verify the item and enter the 4-digit PIN."
       );
     } else {
       possibleReplies.push(
-        `For safety, we do the handover in person! You inspect the ${listingTitle.slice(0, 24)} first, then tap Confirm Trading in Campus Mart. Enter the 4-digit PIN only after receiving the item — never share your PIN in chat!`,
+        `For safety, we do the handover in person! You inspect the ${listingTitle.slice(0, 24)} first, then tap Confirm Trading in UniOLX. Enter the 4-digit PIN only after receiving the item — never share your PIN in chat!`,
         `Payment and trade confirmation happen in person. Please inspect the item thoroughly before releasing the PIN. Never share your PIN here in chat!`
       );
     }
@@ -292,7 +292,7 @@ export function generateRuleBasedReply(params: GenerateReplyParams): string {
     if (isUserSeller) {
       possibleReplies.push(
         `Hey! I'm interested in your ${listingTitle.slice(0, 24)}. Is it still available?`,
-        `Hi! Saw your listing on Campus Mart. Could we discuss the pickup details?`
+        `Hi! Saw your listing on UniOLX. Could we discuss the pickup details?`
       );
     } else {
       possibleReplies.push(

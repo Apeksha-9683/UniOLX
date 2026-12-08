@@ -3,6 +3,7 @@ import hashlib
 import hmac
 import json
 import time
+import secrets
 from typing import Any
 
 from fastapi import Depends, HTTPException, status
@@ -13,7 +14,7 @@ from backend.app.db import Database
 
 
 def hash_password(password: str) -> str:
-    salt = hashlib.sha256(password.encode()).hexdigest()[:32]
+    salt = secrets.token_hex(16)
     digest = hashlib.pbkdf2_hmac("sha256", password.encode(), salt.encode(), 120_000)
     return f"{salt}${digest.hex()}"
 
@@ -74,10 +75,14 @@ def current_user(
     claims = decode_token(credentials.credentials, settings)
     database = Database.from_settings()
     with database.connection() as connection:
-        row = connection.execute("SELECT * FROM users WHERE id = ?", (claims.get("sub"),)).fetchone()
+        row = connection.execute("""SELECT u.*, c.name AS _college_name, c.short_name AS _college_short_name
+            FROM users u LEFT JOIN colleges c ON c.id = u.college_id WHERE u.id = ?""", (claims.get("sub"),)).fetchone()
     if row is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found")
+    if not row["is_verified"]:
+        raise HTTPException(status_code=403, detail="Email not verified")
     user = dict(row)
     user.pop("password_hash", None)
     user["is_verified"] = bool(user["is_verified"])
+    user["_college_names"] = (user.pop("_college_name", None) or user["college_id"], user.pop("_college_short_name", None) or user["college_id"])
     return user

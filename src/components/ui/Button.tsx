@@ -40,7 +40,7 @@ export const Button: React.FC<ButtonProps> = ({
       'bg-[#E5383B] text-white hover:bg-[#D32F32] shadow-sm hover:shadow-md focus-visible:ring-2 focus-visible:ring-[#E5383B]/40',
     // Outline with warm border
     outline:
-      'border-2 border-[#EFE6D8] bg-white text-[#1F1A17] hover:bg-[#FFF8EC] hover:border-[#FF7A1A] focus-visible:ring-2 focus-visible:ring-[#FF7A1A]/30',
+      'border border-[#E8DFD3] bg-white text-[#1F1A17] hover:bg-[#FFF8EC] hover:border-[#FF7A1A] focus-visible:ring-2 focus-visible:ring-[#FF7A1A]/30',
     // Ghost
     ghost:
       'text-[#1F1A17] hover:bg-[#FFF0D4] hover:text-[#FF7A1A] focus-visible:ring-2 focus-visible:ring-[#FF7A1A]/30',

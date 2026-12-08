@@ -30,28 +30,30 @@ export const VerifyPage: React.FC = () => {
   const [expirySeconds, setExpirySeconds] = useState(600); // 10:00 default
   // Resend cooldown (60 seconds)
   const [resendCooldown, setResendCooldown] = useState(60);
+  const resendInFlight = useRef(false);
+  const expiryAt = useRef(Date.now() + 600_000);
+  const resendAt = useRef(Date.now() + 60_000);
+  const restartOtpTimers = () => {
+    expiryAt.current = Date.now() + 600_000;
+    resendAt.current = Date.now() + 60_000;
+    setExpirySeconds(600);
+    setResendCooldown(60);
+  };
 
   const [errorMessage, setErrorMessage] = useState('');
   const [isVerifying, setIsVerifying] = useState(false);
   const [isSuccess, setIsSuccess] = useState(false);
 
-  // Live timer for expiry
+  // Use a wall-clock deadline so background tabs do not slow the countdown.
   useEffect(() => {
-    if (expirySeconds <= 0) return;
-    const interval = setInterval(() => {
-      setExpirySeconds((prev) => (prev > 0 ? prev - 1 : 0));
-    }, 1000);
-    return () => clearInterval(interval);
-  }, [expirySeconds]);
-
-  // Live timer for resend cooldown
-  useEffect(() => {
-    if (resendCooldown <= 0) return;
-    const timer = setInterval(() => {
-      setResendCooldown((prev) => (prev > 0 ? prev - 1 : 0));
-    }, 1000);
-    return () => clearInterval(timer);
-  }, [resendCooldown]);
+    const tick = () => {
+      setExpirySeconds(Math.max(0, Math.ceil((expiryAt.current - Date.now()) / 1000)));
+      setResendCooldown(Math.max(0, Math.ceil((resendAt.current - Date.now()) / 1000)));
+    };
+    tick();
+    const timer = window.setInterval(tick, 250);
+    return () => window.clearInterval(timer);
+  }, []);
 
   // Focus first input on mount
   useEffect(() => {
@@ -124,7 +126,7 @@ export const VerifyPage: React.FC = () => {
 
     if (res.success) {
       setIsSuccess(true);
-      showToast('Institutional email verified! Welcome to Campus Mart.', 'success');
+      showToast('Institutional email verified! Welcome to UniOLX.', 'success');
       setTimeout(() => {
         navigate('/');
       }, 1600);
@@ -144,22 +146,26 @@ export const VerifyPage: React.FC = () => {
   };
 
   const handleResend = async () => {
-    if (resendCooldown > 0) return;
-    setResendCooldown(60);
+    if (resendCooldown > 0 || resendInFlight.current) return;
+    resendInFlight.current = true;
+    try {
+
     setErrorMessage('');
     setOtp(['', '', '', '', '', '']);
     inputRefs.current[0]?.focus();
-    setExpirySeconds(600);
+
 
     const res = await resendOtp();
+    if (res.success) restartOtpTimers();
     showToast(res.message, res.success ? 'success' : 'error');
+    } finally { resendInFlight.current = false; }
   };
 
   // SUCCESS STATE
   if (isSuccess) {
     return (
       <div className="max-w-md mx-auto w-full px-4">
-        <div className="bg-white rounded-3xl p-8 border-2 border-[#84E1BC] shadow-xl shadow-[#10B981]/15 text-center space-y-5 animate-in zoom-in-95 duration-300">
+        <div className="bg-white rounded-2xl p-8 border-2 border-[#84E1BC] shadow-xl shadow-[#10B981]/15 text-center space-y-5 animate-in zoom-in-95 duration-300">
           <div className="w-20 h-20 rounded-full bg-[#DEF7EC] border-4 border-[#84E1BC] text-[#0E9F6E] flex items-center justify-center mx-auto shadow-sm">
             <CheckCircle2 className="w-10 h-10 animate-bounce" />
           </div>
@@ -169,7 +175,7 @@ export const VerifyPage: React.FC = () => {
               <ShieldCheck className="w-3.5 h-3.5 text-[#0E9F6E]" />
               <span>Campus Verified Student</span>
             </div>
-            <h2 className="text-2xl font-black text-[#1F1A17]">Email Verified!</h2>
+            <h2 className="text-2xl font-semibold text-[#1F1A17]">Email Verified!</h2>
             <p className="text-xs sm:text-sm text-[#6B625A] leading-relaxed">
               Your institutional address <strong>{targetEmail}</strong> has been successfully verified for{' '}
               {selectedCollege?.name || 'RV College of Engineering'}.
@@ -188,7 +194,7 @@ export const VerifyPage: React.FC = () => {
             onClick={() => navigate('/')}
             icon={<ArrowRight className="w-4 h-4" />}
           >
-            Enter Campus Mart Now
+            Enter UniOLX Now
           </Button>
         </div>
       </div>
@@ -198,11 +204,11 @@ export const VerifyPage: React.FC = () => {
   // STANDARD FORM STATE
   return (
     <div className="max-w-lg mx-auto w-full px-4">
-      <div className="bg-white rounded-3xl p-6 sm:p-8 border-2 border-[#EFE6D8] shadow-xl shadow-[#FFC72C]/10 text-center space-y-6">
+      <div className="bg-white rounded-2xl p-6 sm:p-8 border border-[#E8DFD3] shadow-xl shadow-[#FFC72C]/10 text-center space-y-6">
         {/* Step Indicator Header */}
         <div className="flex items-center justify-between text-xs font-bold text-[#8C827A] px-2 mb-2">
           <div className="flex items-center gap-1.5 text-[#10B981]">
-            <div className="w-6 h-6 rounded-full bg-[#10B981] text-white flex items-center justify-center text-xs font-black">
+            <div className="w-6 h-6 rounded-full bg-[#10B981] text-white flex items-center justify-center text-xs font-semibold">
               ✓
             </div>
             <span>Find college</span>
@@ -211,7 +217,7 @@ export const VerifyPage: React.FC = () => {
           <div className="h-0.5 flex-1 mx-3 rounded-full bg-[#10B981]" />
 
           <div className="flex items-center gap-1.5 text-[#10B981]">
-            <div className="w-6 h-6 rounded-full bg-[#10B981] text-white flex items-center justify-center text-xs font-black">
+            <div className="w-6 h-6 rounded-full bg-[#10B981] text-white flex items-center justify-center text-xs font-semibold">
               ✓
             </div>
             <span>Account</span>
@@ -220,7 +226,7 @@ export const VerifyPage: React.FC = () => {
           <div className="h-0.5 flex-1 mx-3 rounded-full bg-[#10B981]" />
 
           <div className="flex items-center gap-1.5 text-[#FF7A1A]">
-            <div className="w-6 h-6 rounded-full bg-[#FF7A1A] text-white flex items-center justify-center text-xs font-black shadow-xs shadow-[#FF7A1A]/40">
+            <div className="w-6 h-6 rounded-full bg-[#FF7A1A] text-white flex items-center justify-center text-xs font-semibold shadow-xs shadow-[#FF7A1A]/40">
               3
             </div>
             <span>Verify</span>
@@ -234,7 +240,7 @@ export const VerifyPage: React.FC = () => {
 
         {/* Headline & Target Email */}
         <div className="space-y-2">
-          <h1 className="text-2xl sm:text-3xl font-black text-[#1F1A17] tracking-tight">
+          <h1 className="text-2xl sm:text-3xl font-semibold text-[#1F1A17] tracking-tight">
             Verify College Email
           </h1>
           <p className="text-xs sm:text-sm text-[#6B625A]">
@@ -269,7 +275,7 @@ export const VerifyPage: React.FC = () => {
                 value={digit}
                 onChange={(e) => handleInputChange(idx, e.target.value)}
                 onKeyDown={(e) => handleKeyDown(idx, e)}
-                className={`w-11 h-14 sm:w-13 sm:h-16 text-center text-xl sm:text-2xl font-black font-mono rounded-2xl border-2 transition-all outline-none ${
+                className={`w-11 h-14 sm:w-13 sm:h-16 text-center text-xl sm:text-2xl font-semibold font-mono rounded-2xl border-2 transition-all outline-none ${
                   errorMessage
                     ? 'border-[#E5383B] bg-[#FDE8E8]/30 text-[#E5383B] focus:ring-2 focus:ring-[#E5383B]/20'
                     : digit

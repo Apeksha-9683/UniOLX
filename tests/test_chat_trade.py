@@ -264,16 +264,24 @@ def test_regenerate_unlocks_and_gives_a_new_working_pin(world, settings):
     assert confirm(world, settings, trade["id"], fresh["newPin"])["status"] == "completed"
 
 
-def test_expired_pin_is_refused_until_regenerated(world, settings):
+def test_trade_pin_ignores_legacy_expiry(world, settings):
     add_listing(world)
     trade = start_trade(world, settings)
+    assert trade["expiresAt"] is None
     past = (datetime.now(UTC) - timedelta(minutes=1)).isoformat()
     world.run("UPDATE trades SET expires_at=? WHERE id=?", (past, trade["id"]))
-    expect_status(410, confirm, world, settings, trade["id"], trade["pin"])
     buyer_view = backend_main.get_trade(trade["id"], world.users["buyer"], settings)
-    assert buyer_view["confirmationPin"] == ""
+    assert buyer_view["confirmationPin"] == trade["pin"]
+    assert buyer_view["expiresAt"] is None
+    assert confirm(world, settings, trade["id"], trade["pin"])["success"] is True
+
+
+def test_regenerated_pin_has_no_expiry(world, settings):
+    add_listing(world)
+    trade = start_trade(world, settings)
     fresh = backend_main.regenerate_trade(trade["id"], world.users["buyer"], settings)
-    assert fresh["expiresAt"] > int(datetime.now(UTC).timestamp() * 1000)
+    assert fresh["expiresAt"] is None
+    assert world.one("SELECT expires_at FROM trades WHERE id=?", (trade["id"],))["expires_at"] is None
     assert confirm(world, settings, trade["id"], fresh["newPin"])["success"] is True
 
 

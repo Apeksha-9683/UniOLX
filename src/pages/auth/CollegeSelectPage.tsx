@@ -120,7 +120,7 @@ export const CollegeSelectPage: React.FC = () => {
           <span>Exclusive Indian University Marketplace</span>
         </div>
 
-        <h1 className="text-3xl sm:text-5xl font-black text-[#1F1A17] tracking-tight leading-tight">
+        <h1 className="text-3xl sm:text-5xl font-semibold text-[#1F1A17] tracking-tight leading-tight">
           Your campus. Your marketplace.
         </h1>
 
@@ -145,14 +145,14 @@ export const CollegeSelectPage: React.FC = () => {
             value={searchTerm}
             onChange={(e) => handleSearchChange(e.target.value)}
             placeholder="Search your college by name, short code (e.g. RVCE, IITB), or city..."
-            className="w-full pl-13 pr-5 py-4 bg-white border-2 border-[#EFE6D8] rounded-3xl text-sm sm:text-base font-medium text-[#1F1A17] placeholder-[#A4998E] focus:outline-none focus:border-[#FF7A1A] focus:ring-4 focus:ring-[#FF7A1A]/10 transition-all"
+            className="w-full pl-13 pr-5 py-4 bg-white border border-[#E8DFD3] rounded-3xl text-sm sm:text-base font-medium text-[#1F1A17] placeholder-[#A4998E] focus:outline-none focus:border-[#FF7A1A] focus:ring-4 focus:ring-[#FF7A1A]/10 transition-all"
           />
         </div>
       </div>
 
       {/* Grid of College Cards */}
       {isSearching && colleges.length === 0 ? (
-        <div className="bg-white rounded-3xl p-8 sm:p-12 border-2 border-[#EFE6D8] text-center max-w-lg mx-auto space-y-4">
+        <div className="bg-white rounded-2xl p-8 sm:p-12 border border-[#E8DFD3] text-center max-w-lg mx-auto space-y-4">
           <div className="w-16 h-16 rounded-3xl bg-[#FFF3C4] text-[#FF7A1A] flex items-center justify-center mx-auto">
             <School className="w-8 h-8" />
           </div>
@@ -177,7 +177,7 @@ export const CollegeSelectPage: React.FC = () => {
                 {/* Top: Initials badge & Tick */}
                 <div className="flex items-start justify-between gap-2">
                   <div
-                    className={`w-12 h-12 rounded-2xl flex items-center justify-center font-black text-sm tracking-wide transition-colors ${
+                    className={`w-12 h-12 rounded-2xl flex items-center justify-center font-semibold text-sm tracking-wide transition-colors ${
                       isSelected
                         ? 'bg-gradient-to-tr from-[#FF7A1A] to-[#FF9E2C] text-white shadow-xs'
                         : 'bg-[#FFF3C4] text-[#8C6500] group-hover:bg-[#FFE699]'
@@ -191,7 +191,7 @@ export const CollegeSelectPage: React.FC = () => {
                       <Check className="w-3.5 h-3.5 stroke-[3]" />
                     </div>
                   ) : (
-                    <div className="w-6 h-6 rounded-full border-2 border-[#EFE6D8] group-hover:border-[#FFC72C]" />
+                    <div className="w-6 h-6 rounded-full border border-[#E8DFD3] group-hover:border-[#FFC72C]" />
                   )}
                 </div>
 
@@ -223,7 +223,7 @@ export const CollegeSelectPage: React.FC = () => {
         </div>
       ) : searchError ? (
         /* Error state */
-        <div className="bg-white rounded-3xl p-8 sm:p-12 border-2 border-dashed border-[#EFE6D8] text-center max-w-lg mx-auto space-y-4">
+        <div className="bg-white rounded-2xl p-8 sm:p-12 border-2 border-dashed border-[#EFE6D8] text-center max-w-lg mx-auto space-y-4">
           <div className="w-16 h-16 rounded-3xl bg-[#FFF3C4] text-[#FF7A1A] flex items-center justify-center mx-auto">
             <School className="w-8 h-8" />
           </div>
@@ -242,7 +242,7 @@ export const CollegeSelectPage: React.FC = () => {
         </div>
       ) : searchTerm.trim().length >= 2 ? (
         /* No college found state */
-        <div className="bg-white rounded-3xl p-8 sm:p-12 border-2 border-dashed border-[#EFE6D8] text-center max-w-lg mx-auto space-y-4">
+        <div className="bg-white rounded-2xl p-8 sm:p-12 border-2 border-dashed border-[#EFE6D8] text-center max-w-lg mx-auto space-y-4">
           <div className="w-16 h-16 rounded-3xl bg-[#FFF3C4] text-[#FF7A1A] flex items-center justify-center mx-auto">
             <School className="w-8 h-8" />
           </div>
@@ -264,7 +264,7 @@ export const CollegeSelectPage: React.FC = () => {
       ) : null}
 
       {/* Sticky Bottom Action Bar with Continue Button */}
-      <div className="bg-white/90 backdrop-blur-md p-4 sm:p-5 rounded-3xl border-2 border-[#EFE6D8] shadow-lg shadow-[#FFC72C]/10 flex flex-col sm:flex-row items-center justify-between gap-4 max-w-4xl mx-auto">
+      <div className="bg-white/90 backdrop-blur-md p-4 sm:p-5 rounded-3xl border border-[#E8DFD3] shadow-lg shadow-[#FFC72C]/10 flex flex-col sm:flex-row items-center justify-between gap-4 max-w-4xl mx-auto">
         <div className="flex items-center gap-3 text-center sm:text-left">
           <div className="w-10 h-10 rounded-2xl bg-[#FFF3C4] border border-[#FFD966] text-[#8C6500] flex items-center justify-center shrink-0 font-bold text-xs">
             {colleges.find((c) => c.id === selectedId)?.shortName.slice(0, 3) || 'COL'}
@@ -303,7 +303,7 @@ export const CollegeSelectPage: React.FC = () => {
         isOpen={isRequestModalOpen}
         onClose={() => setIsRequestModalOpen(false)}
         title="Request Your College"
-        subtitle="Help us bring Campus Mart to your university campus"
+        subtitle="Help us bring UniOLX to your university campus"
       >
         <form onSubmit={handleRequestSubmit} className="space-y-4 py-2">
           <Input

@@ -1,3 +1,7 @@
+import { ListingImage } from '../components/ui/ListingImage';
+import { PriceTypeBadge } from '../components/ui/PriceTypeBadge';
+import { PromoBanners } from '../components/PromoBanners';
+import { LayoutGrid, List } from 'lucide-react';
 import React, { useState, useEffect, useMemo } from 'react';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import { getListings, getColleges } from '../api';
@@ -43,7 +47,10 @@ export const CategoriesPage: React.FC = () => {
 
   // Pagination state
   const [currentPage, setCurrentPage] = useState(1);
-  const itemsPerPage = 8;
+  const itemsPerPage = 9;
+  const [view,setView]=useState<'grid'|'list'>('grid');
+  const [filtersOpen,setFiltersOpen]=useState(false);
+  const [failed,setFailed]=useState(false);
 
   const categories = [
     'All',
@@ -68,9 +75,10 @@ export const CategoriesPage: React.FC = () => {
       setAllListings(items);
       setColleges(cols);
       setLoading(false);
-    });
+    }).catch(()=>{setFailed(true);setLoading(false)});
   }, []);
 
+  useEffect(()=>{setSelectedCategory(searchParams.get("category") || "All");setSearchQuery(searchParams.get("q") || "");},[searchParams]);
   // Filter & sort logic
   const filteredAndSortedListings = useMemo(() => {
     let result = [...allListings];
@@ -165,233 +173,19 @@ export const CategoriesPage: React.FC = () => {
     setSearchParams({});
   };
 
-  return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
-      {/* Top Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-3xl sm:text-4xl font-black text-[#1F1A17] tracking-tight">
-            Campus Marketplace
-          </h1>
-          <p className="text-xs sm:text-sm text-[#6B625A] mt-1">
-            Verified student listings across textbooks, electronics, cycles, and hostel items
-          </p>
-        </div>
-
-        {/* Search Bar */}
-        <div className="relative w-full md:w-80">
-          <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-[#8C827A]" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search keywords or item..."
-            className="w-full pl-10 pr-4 py-2.5 bg-white border border-[#E8DFD3] rounded-full text-xs sm:text-sm font-medium text-[#1F1A17] placeholder-[#A4998E] outline-none transition-all duration-200 focus:outline-none focus:border-[#FF7A1A] focus:ring-4 focus:ring-[#FF7A1A]/[0.18]"
-          />
-          {searchQuery && (
-            <button
-              onClick={() => setSearchQuery('')}
-              className="absolute right-3 top-1/2 -translate-y-1/2 text-[#8C827A] hover:text-[#1F1A17]"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* Category Pills Strip */}
-      <div className="flex items-center gap-2 overflow-x-auto pb-1 max-w-full no-scrollbar">
-        {categories.map((cat) => (
-          <Chip
-            key={cat}
-            label={cat}
-            selected={selectedCategory === cat}
-            onClick={() => setSelectedCategory(cat)}
-          />
-        ))}
-      </div>
-
-      {/* Filter & Sorting Toolbar */}
-      <div className="bg-white rounded-3xl p-5 border-2 border-[#EFE6D8] shadow-sm space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          {/* Left dropdown controls */}
-          <div className="flex flex-wrap items-center gap-3 text-xs font-semibold text-[#6B625A]">
-            {/* Campus selector */}
-            <div className="flex items-center gap-1.5 bg-[#FFF8EC] px-3 py-1.5 rounded-full border border-[#EFE6D8]">
-              <MapPin className="w-3.5 h-3.5 text-[#FF7A1A]" />
-              <span>Campus:</span>
-              <select
-                value={selectedCollege}
-                onChange={(e) => setSelectedCollege(e.target.value)}
-                className="bg-transparent text-[#1F1A17] font-bold outline-none cursor-pointer"
-              >
-                <option value="all">All 13 Colleges</option>
-                {colleges.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.shortName} ({c.city})
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {/* Condition selector */}
-            <div className="flex items-center gap-1.5 bg-[#FFF8EC] px-3 py-1.5 rounded-full border border-[#EFE6D8]">
-              <Tag className="w-3.5 h-3.5 text-[#8C6500]" />
-              <span>Condition:</span>
-              <select
-                value={selectedCondition}
-                onChange={(e) => setSelectedCondition(e.target.value)}
-                className="bg-transparent text-[#1F1A17] font-bold outline-none cursor-pointer"
-              >
-                {conditions.map((cond) => (
-                  <option key={cond.value} value={cond.value}>
-                    {cond.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {/* Availability Filter Toggle */}
-            <button
-              type="button"
-              onClick={() => setSelectedStatus(selectedStatus === 'all' ? 'Available' : 'all')}
-              className={`px-3 py-1.5 rounded-full border transition-all cursor-pointer flex items-center gap-1.5 ${
-                selectedStatus === 'Available'
-                  ? 'bg-[#DEF7EC] border-[#84E1BC] text-[#03543F] font-bold'
-                  : 'bg-[#FFF8EC] border-[#EFE6D8] text-[#6B625A] hover:border-[#FFC72C]'
-              }`}
-            >
-              {selectedStatus === 'Available' && <Check className="w-3.5 h-3.5 text-[#0E9F6E]" />}
-              <span>Available Only</span>
-            </button>
-
-            {/* Price Inputs */}
-            <div className="flex items-center gap-1.5 bg-[#FFF8EC] px-3 py-1.5 rounded-full border border-[#E8DFD3] transition-all duration-200 focus-within:border-[#FF7A1A] focus-within:ring-2 focus-within:ring-[#FF7A1A]/[0.18]">
-              <span>₹</span>
-              <input
-                type="number"
-                placeholder="Min"
-                value={minPrice}
-                onChange={(e) => setMinPrice(e.target.value ? Number(e.target.value) : '')}
-                className="w-14 bg-transparent text-[#1F1A17] font-semibold outline-none focus:outline-none"
-              />
-              <span>-</span>
-              <input
-                type="number"
-                placeholder="Max"
-                value={maxPrice}
-                onChange={(e) => setMaxPrice(e.target.value ? Number(e.target.value) : '')}
-                className="w-14 bg-transparent text-[#1F1A17] font-semibold outline-none focus:outline-none"
-              />
-            </div>
-          </div>
-
-          {/* Right Sort & Reset */}
-          <div className="flex items-center gap-3 text-xs">
-            {activeFiltersCount > 0 && (
-              <button
-                type="button"
-                onClick={handleResetFilters}
-                className="text-[#FF7A1A] font-bold hover:underline"
-              >
-                Clear all ({activeFiltersCount})
-              </button>
-            )}
-
-            <div className="flex items-center gap-1.5 bg-[#FFF8EC] px-3 py-1.5 rounded-full border border-[#EFE6D8]">
-              <ArrowUpDown className="w-3.5 h-3.5 text-[#FF7A1A]" />
-              <span className="font-semibold text-[#6B625A]">Sort:</span>
-              <select
-                value={sortBy}
-                onChange={(e) => setSortBy(e.target.value as any)}
-                className="bg-transparent text-[#1F1A17] font-bold outline-none cursor-pointer"
-              >
-                <option value="newest">Newest First</option>
-                <option value="price_low">Price: Low to High</option>
-                <option value="price_high">Price: High to Low</option>
-                <option value="discount">Biggest Discount</option>
-              </select>
-            </div>
-          </div>
-        </div>
-
-        {/* Item count line */}
-        <div className="text-xs text-[#8C827A] font-medium pt-1 border-t border-[#F5ECE0] flex items-center justify-between">
-          <span>
-            Showing {filteredAndSortedListings.length} campus listings
-            {selectedCategory !== 'All' ? ` in ${selectedCategory}` : ''}
-          </span>
-          <span>Page {currentPage} of {totalPages}</span>
-        </div>
-      </div>
-
-      {/* Product Cards Grid */}
-      {loading ? (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
-          <Skeleton variant="card" count={8} />
-        </div>
-      ) : paginatedListings.length > 0 ? (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
-          {paginatedListings.map((item) => (
-            <ProductCard key={item.id} listing={item} />
-          ))}
-        </div>
-      ) : (
-        <EmptyState
-          title="No listings yet. Be the first to sell something!"
-          description={
-            allListings.length === 0
-              ? "Your campus marketplace is just getting started. Be the first student to list textbooks, electronics, cycles, or hostel essentials!"
-              : "No campus items match your active filters. Try broadening your criteria or be the first to sell this item."
-          }
-          actionLabel={allListings.length === 0 ? "Post a Listing" : "Reset All Filters"}
-          onAction={allListings.length === 0 ? () => navigate('/sell') : handleResetFilters}
-        />
-      )}
-
-      {/* Pagination Controls */}
-      {totalPages > 1 && (
-        <div className="flex items-center justify-center gap-2 pt-4">
-          <button
-            type="button"
-            disabled={currentPage <= 1}
-            onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-            className="p-2.5 rounded-full bg-white border-2 border-[#EFE6D8] hover:border-[#FF7A1A] disabled:opacity-40 disabled:pointer-events-none transition-colors cursor-pointer text-[#1F1A17]"
-            aria-label="Previous page"
-          >
-            <ChevronLeft className="w-4 h-4" />
-          </button>
-
-          {Array.from({ length: totalPages }).map((_, idx) => {
-            const pageNum = idx + 1;
-            const isCurrent = currentPage === pageNum;
-            return (
-              <button
-                key={pageNum}
-                type="button"
-                onClick={() => setCurrentPage(pageNum)}
-                className={`w-10 h-10 rounded-full font-bold text-xs transition-all cursor-pointer ${
-                  isCurrent
-                    ? 'bg-[#FF7A1A] text-white shadow-md shadow-[#FF7A1A]/20 scale-105'
-                    : 'bg-white border-2 border-[#EFE6D8] text-[#1F1A17] hover:border-[#FFC72C]'
-                }`}
-              >
-                {pageNum}
-              </button>
-            );
-          })}
-
-          <button
-            type="button"
-            disabled={currentPage >= totalPages}
-            onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-            className="p-2.5 rounded-full bg-white border-2 border-[#EFE6D8] hover:border-[#FF7A1A] disabled:opacity-40 disabled:pointer-events-none transition-colors cursor-pointer text-[#1F1A17]"
-            aria-label="Next page"
-          >
-            <ChevronRight className="w-4 h-4" />
-          </button>
-        </div>
-      )}
-    </div>
-  );
+  const field='w-full rounded-lg border border-line bg-paper px-3 py-2 text-sm';
+  const sidebar=<aside className="rounded-2xl border border-line bg-paper p-5 space-y-5"><div className="flex items-center justify-between"><h2 className="text-2xl font-display">Filters</h2><button onClick={handleResetFilters} className="text-xs font-semibold text-orange">Clear all</button></div>
+    <div className="border-t border-line pt-4 space-y-3"><p className="font-semibold text-sm">Category</p>{categories.map(cat=><label key={cat} className="flex gap-2 items-center text-sm"><input type="radio" name="category" checked={selectedCategory===cat} onChange={()=>setSelectedCategory(cat)} className="accent-orange"/>{cat}</label>)}</div>
+    <div className="border-t border-line pt-4 space-y-3"><p className="font-semibold text-sm">Condition</p>{[...conditions,{label:'Heavily Used',value:'Heavily Used'}].map(cond=><label key={cond.value} className="flex gap-2 items-center text-sm"><input type="radio" name="condition" checked={selectedCondition===cond.value} onChange={()=>setSelectedCondition(cond.value)} className="accent-orange"/>{cond.label}</label>)}</div>
+    <div className="border-t border-line pt-4 space-y-3"><p className="font-semibold text-sm">Price range (₹)</p><div className="grid grid-cols-2 gap-2"><input aria-label="Minimum price" type="number" min="0" placeholder="Min" value={minPrice} onChange={e=>setMinPrice(e.target.value===''?'':Math.max(0,Number(e.target.value)))} className={field}/><input aria-label="Maximum price" type="number" min="0" placeholder="Max" value={maxPrice} onChange={e=>setMaxPrice(e.target.value===''?'':Math.max(0,Number(e.target.value)))} className={field}/></div></div>
+    <div className="border-t border-line pt-4 space-y-3"><label className="font-semibold text-sm" htmlFor="campus-filter">Campus</label><select id="campus-filter" value={selectedCollege} onChange={e=>setSelectedCollege(e.target.value)} className={field}><option value="all">All colleges</option>{colleges.map(c=><option key={c.id} value={c.id}>{c.shortName}</option>)}</select><label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={selectedStatus==='Available'} onChange={e=>setSelectedStatus(e.target.checked?'Available':'all')} className="accent-orange"/>Available only</label></div></aside>;
+  return <div>
+    <PromoBanners onPick={c=>{setSelectedCategory(c);document.getElementById('browse-results')?.scrollIntoView({behavior:'smooth'})}}/>
+    <section className="relative mt-7 overflow-hidden bg-forest-deep text-cream"><img src={`${import.meta.env.BASE_URL}design/campus-building.jpg`} alt="" className="absolute inset-0 h-full w-full object-cover opacity-30"/><div className="absolute inset-0 bg-gradient-to-r from-forest-deep via-forest-deep/80 to-transparent"/><div className="relative mx-auto grid max-w-7xl gap-8 items-center px-5 py-12 md:px-8 lg:grid-cols-2"><div><h1 className="font-display text-4xl md:text-5xl tracking-wide">BROWSE CAMPUS FINDS</h1><p className="mt-3 text-xs uppercase tracking-[0.3em] text-tan">Buy. Sell. Exchange.</p></div><form onSubmit={e=>{e.preventDefault();document.getElementById('browse-results')?.scrollIntoView({behavior:'smooth'})}} className="flex items-center gap-2 rounded-full bg-paper p-2 pl-5 text-ink"><Search size={19} className="shrink-0 text-muted"/><input aria-label="Search listings" value={searchQuery} onChange={e=>setSearchQuery(e.target.value)} placeholder="Search textbooks, electronics, cycles..." className="min-w-0 flex-1 bg-transparent py-2"/><button className="rounded-full bg-orange px-5 py-2.5 text-white text-sm font-semibold">Search</button></form></div></section>
+    <div className="mx-auto mt-8 max-w-7xl px-5 md:px-8" id="browse-results"><div className="no-scrollbar flex gap-2.5 overflow-x-auto pb-2">{categories.map(cat=><button key={cat} onClick={()=>setSelectedCategory(cat)} className={`shrink-0 rounded-full px-5 py-2.5 text-sm font-medium ${selectedCategory===cat?'bg-orange text-white':'bg-tan/60 hover:bg-tan'}`}>{cat==='All'?'All items':cat} <span className="ml-1 rounded-full bg-paper/25 px-2 py-0.5 text-xs">{cat==='All'?allListings.length:allListings.filter(l=>l.category===cat).length}</span></button>)}</div></div>
+    <div className="mx-auto mt-8 grid max-w-7xl gap-8 px-5 pb-20 md:px-8 lg:grid-cols-[250px_1fr]"><div className="hidden lg:block h-fit sticky top-24">{sidebar}</div><div className="min-w-0"><div className="mb-6 flex flex-wrap items-center justify-between gap-3"><div className="flex items-center gap-3"><button onClick={()=>setFiltersOpen(true)} className="lg:hidden rounded-full border bg-paper px-4 py-2 text-sm">Filters ({activeFiltersCount})</button><p className="font-semibold">Listings <span className="text-muted font-normal">· {filteredAndSortedListings.length} items</span></p></div><div className="flex items-center gap-2"><select aria-label="Sort listings" value={sortBy} onChange={e=>setSortBy(e.target.value as typeof sortBy)} className="rounded-full border bg-paper px-4 py-2 text-sm"><option value="newest">Newest first</option><option value="price_low">Price: low to high</option><option value="price_high">Price: high to low</option><option value="discount">Biggest discount</option></select><div className="flex rounded-full border bg-paper p-1">{(['grid','list'] as const).map(v=><button key={v} aria-label={`${v} view`} onClick={()=>setView(v)} className={`grid h-8 w-8 place-items-center rounded-full ${view===v?'bg-orange text-white':'text-muted'}`}>{v==='grid'?<LayoutGrid size={15}/>:<List size={15}/>}</button>)}</div></div></div>
+    {loading?<div className="grid grid-cols-2 xl:grid-cols-3 gap-5">{Array.from({length:6},(_,i)=><Skeleton key={i} variant="rectangular" className="h-64 rounded-2xl"/>)}</div>:failed?<p className="p-8 bg-paper rounded-2xl">Could not load listings. Please refresh and check the server connection.</p>:!paginatedListings.length?<div className="rounded-2xl bg-tan/50 p-12 text-center"><h2 className="text-2xl">Nothing matches that yet</h2><button onClick={handleResetFilters} className="mt-3 text-orange">Clear filters</button></div>:view==='grid'?<div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-5">{paginatedListings.map(item=><ProductCard key={item.id} listing={item}/>)}</div>:<div className="space-y-3">{paginatedListings.map(item=><button key={item.id} onClick={()=>navigate(`/listing/${item.id}`)} className="w-full flex items-center gap-4 rounded-2xl border bg-paper p-4 text-left"><ListingImage listing={item} alt="" className="h-20 w-24 object-cover rounded-xl"/><div className="min-w-0 flex-1"><span className="text-xs bg-tan px-2 py-1 rounded-md">{item.category}</span><p className="mt-2 font-medium truncate">{item.title}</p><p className="text-xs text-muted">{item.condition} · {item.status} · {item.seller.name}</p></div><div className="flex flex-col items-end gap-2"><span className="font-bold">₹{item.price.toLocaleString('en-IN')}</span><PriceTypeBadge listing={item}/></div></button>)}</div>}
+    {totalPages>1&&<div className="mt-10 flex justify-center items-center gap-4"><button disabled={currentPage===1} onClick={()=>{setCurrentPage(p=>p-1);document.getElementById('browse-results')?.scrollIntoView()}} className="rounded-full border bg-paper p-3 disabled:opacity-40"><ChevronLeft size={18}/></button><span className="text-sm">{currentPage} / {totalPages}</span><button disabled={currentPage===totalPages} onClick={()=>{setCurrentPage(p=>p+1);document.getElementById('browse-results')?.scrollIntoView()}} className="rounded-full border bg-paper p-3 disabled:opacity-40"><ChevronRight size={18}/></button></div>}</div></div>
+    {filtersOpen&&<div className="fixed inset-0 z-50 bg-black/40 p-4 lg:hidden" onClick={()=>setFiltersOpen(false)}><div className="max-h-full overflow-y-auto max-w-sm" onClick={e=>e.stopPropagation()}><button onClick={()=>setFiltersOpen(false)} className="w-full rounded-xl bg-orange text-white p-3 mb-2">Show results</button>{sidebar}</div></div>}
+  </div>;
 };
