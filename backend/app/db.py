@@ -1,5 +1,9 @@
 import json
 import re
+import logging
+import threading
+import time
+from queue import Empty, LifoQueue
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
@@ -8,6 +12,82 @@ import psycopg
 from psycopg.rows import dict_row
 
 from backend.app.config import get_settings
+
+
+logger = logging.getLogger(__name__)
+# The app uses the Supabase session pooler. Keep a small number of real sessions
+# instead of doing a new TLS/auth handshake for every polling/API request.
+class DatabaseBusy(RuntimeError):
+    pass
+
+class _SessionPool:
+    def __init__(self):
+        self.slots = threading.BoundedSemaphore(4)
+        self.idle = LifoQueue(maxsize=4)
+
+    def take(self, url):
+        try:
+            conn, saved_at = self.idle.get_nowait()
+        except Empty:
+            conn = self.open(url)
+        else:
+            if conn.closed or conn.broken or time.monotonic() - saved_at > 120:
+                conn.close()
+                conn = self.open(url)
+            else:
+                try:
+                    self.configure(conn)
+                    return conn
+                except psycopg.OperationalError:
+                    # No application SQL has run yet, so reconnecting is safe.
+                    conn.close()
+                    conn = self.open(url)
+                except BaseException:
+                    conn.close()
+                    raise
+        try:
+            self.configure(conn)
+            return conn
+        except BaseException:
+            conn.close()
+            raise
+
+    @staticmethod
+    def configure(conn):
+        conn.execute("SET LOCAL statement_timeout = '12s'; SET LOCAL lock_timeout = '5s'")
+
+    @staticmethod
+    def open(url):
+        return psycopg.connect(url, row_factory=dict_row, connect_timeout=8, prepare_threshold=None)
+
+    def put(self, conn):
+        if conn.closed or conn.broken:
+            conn.close()
+        else:
+            self.idle.put_nowait((conn, time.monotonic()))
+
+    def close(self):
+        while True:
+            try:
+                conn, _ = self.idle.get_nowait()
+            except Empty:
+                break
+            conn.close()
+
+_pools = {}
+_pool_guard = threading.Lock()
+
+def _pool_for(url):
+    with _pool_guard:
+        if url not in _pools:
+            _pools[url] = _SessionPool()
+        return _pools[url]
+
+def close_database_connections():
+    with _pool_guard:
+        for pool in _pools.values():
+            pool.close()
+        _pools.clear()
 
 
 SCHEMA = """
@@ -46,6 +126,7 @@ CREATE TABLE IF NOT EXISTS listings (
     price INTEGER NOT NULL,
     condition TEXT NOT NULL,
     specs_json TEXT NOT NULL,
+    images_json TEXT NOT NULL DEFAULT '[]',
     pickup_location TEXT,
     quantity_total INTEGER NOT NULL DEFAULT 1,
     quantity_available INTEGER NOT NULL DEFAULT 1,
@@ -196,6 +277,9 @@ CREATE INDEX IF NOT EXISTS idx_notifications_user_read ON notifications(user_id,
 """
 
 
+SCHEMA_VERSION = 2
+
+
 class Database:
     def __init__(self, url: str) -> None:
         self.url = url
@@ -204,8 +288,25 @@ class Database:
     def from_settings(cls) -> "Database":
         return cls(url=get_settings().database_url)
 
+    def check_ready(self) -> None:
+        with self.connection() as connection:
+            row = connection.execute("SELECT to_regclass('public.uniolx_schema_version') AS name").fetchone()
+            if not row or not row["name"]:
+                raise RuntimeError("Database schema not initialized. Run python -m backend.app.init_db")
+            version = connection.execute("SELECT version FROM uniolx_schema_version WHERE id = 1").fetchone()
+            if not version or version["version"] != SCHEMA_VERSION:
+                raise RuntimeError("Database schema upgrade required. Run python -m backend.app.init_db")
+
     def initialize(self) -> None:
         with self.connection() as connection:
+            # Serialize migrations; release lock automatically on commit/rollback.
+            connection.execute("SELECT pg_advisory_xact_lock(71420581)")
+            connection.execute("CREATE TABLE IF NOT EXISTS uniolx_schema_version (id INTEGER PRIMARY KEY, version INTEGER NOT NULL)")
+            version = connection.execute("SELECT version FROM uniolx_schema_version WHERE id = 1").fetchone()
+            if version and version["version"] == SCHEMA_VERSION:
+                return
+            if version and version["version"] > SCHEMA_VERSION:
+                raise RuntimeError("Database is newer than this application; refusing downgrade")
             for statement in SCHEMA.split(";"):
                 if statement.strip():
                     connection.execute(statement)
@@ -425,7 +526,6 @@ class Database:
                     "[]",
                 ),
             )
-            connection.execute(POSTGRES_HARDENING)
             connection.execute(
                 """INSERT INTO colleges
                    (id, name, short_name, city, state, domain, status,
@@ -445,18 +545,44 @@ class Database:
                 ),
             )
 
+            connection.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar TEXT")
+            connection.execute("ALTER TABLE listings ADD COLUMN IF NOT EXISTS images_json TEXT NOT NULL DEFAULT '[]'")
+            connection.execute(POSTGRES_HARDENING)
+            connection.execute("INSERT INTO uniolx_schema_version (id, version) VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET version = EXCLUDED.version", (SCHEMA_VERSION,))
+
     @contextmanager
     def connection(self) -> Iterator[Any]:
-        connection = psycopg.connect(self.url, row_factory=dict_row)
-        wrapped = _Connection(connection)
+        pool = _pool_for(self.url)
+        started = time.monotonic()
+        if not pool.slots.acquire(timeout=5):
+            raise DatabaseBusy("Database sessions are busy; retry shortly")
+        connection = None
+        reusable = False
         try:
-            yield wrapped
+            connection = pool.take(self.url)
+            logger.debug("Database session acquired in %.2fs", time.monotonic() - started)
+            yield _Connection(connection)
             connection.commit()
+            reusable = True
         except BaseException:
-            connection.rollback()
+            if connection is not None:
+                try:
+                    connection.rollback()
+                    reusable = not connection.closed and not connection.broken
+                except Exception:
+                    reusable = False
             raise
         finally:
-            connection.close()
+            try:
+                if connection is not None:
+                    if reusable:
+                        pool.put(connection)
+                    else:
+                        connection.close()
+            finally:
+                pool.slots.release()
+                if time.monotonic() - started > 3:
+                    logger.warning("Database operation took %.2fs", time.monotonic() - started)
 
     @staticmethod
     def decode_listing(row: Any) -> dict[str, Any]:
@@ -473,7 +599,19 @@ class _Connection:
     def execute(self, sql: str, params: tuple[Any, ...] = ()) -> Any:
         sql = sql.replace("INSERT OR IGNORE", "INSERT")
         sql = re.sub(r"\?", "%s", sql)
-        return self._connection.execute(sql, params)
+        started = time.monotonic()
+        try:
+            return self._connection.execute(sql, params if params else None)
+        finally:
+            elapsed = time.monotonic() - started
+            if elapsed > 2:
+                logger.warning("Slow database statement (%s): %.2fs", sql.split()[0], elapsed)
+
+    def rollback(self):
+        self._connection.rollback()
+        # The transaction-local settings disappear after rollback. This is also
+        # used by registration's unique-key conflict recovery.
+        _SessionPool.configure(self._connection)
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._connection, name)

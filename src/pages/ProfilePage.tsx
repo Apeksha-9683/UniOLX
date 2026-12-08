@@ -1,9 +1,13 @@
+import { ListingImage } from '../components/ui/ListingImage';
+import { PriceTypeBadge } from '../components/ui/PriceTypeBadge';
+import { PRICE_TYPE_KEY, priceType } from '../utils/listingPresentation';
 import React, { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import {
   getCurrentUser,
-  getListings,
+  updateCurrentUser,
+  getMyListings,
   getWishlist,
   getTrades,
   deactivateListing,
@@ -28,19 +32,19 @@ import {
   KeyRound,
   Edit,
   Power,
-  Archive,
+  Trash2,
   Heart,
   Package,
   Layers,
   MapPin,
   Clock,
   ExternalLink,
-  PlusCircle
+  PlusCircle, UserRound, Tag
 } from 'lucide-react';
 
 export const ProfilePage: React.FC = () => {
   const navigate = useNavigate();
-  const { logout } = useAuth();
+  const { logout, refreshUser } = useAuth();
   const { showToast } = useToast();
 
   const [user, setUser] = useState<User | null>(null);
@@ -50,21 +54,48 @@ export const ProfilePage: React.FC = () => {
   const [loading, setLoading] = useState(true);
 
   // Active tab: 'listings' | 'wishlist' | 'orders'
-  const [activeTab, setActiveTab] = useState<'listings' | 'wishlist' | 'orders'>('listings');
+  const [activeTab, setActiveTab] = useState<'details' | 'listings' | 'wishlist' | 'orders'>('details');
+
+  const [editingProfile, setEditingProfile] = useState(false);
+  const [profileName, setProfileName] = useState('');
+  const [profileBranch, setProfileBranch] = useState('');
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [profileSaved, setProfileSaved] = useState(false);
+  const saveProfile = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!profileName.trim()) return;
+    setSavingProfile(true);
+    try {
+      const updated = await updateCurrentUser({ name: profileName.trim(), branch: profileBranch.trim() });
+      setUser(updated);
+      setEditingProfile(false);
+      setProfileSaved(true);
+      showToast('Profile updated successfully', 'success');
+      await refreshUser();
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Could not update profile', 'error');
+    } finally { setSavingProfile(false); }
+  };
 
   // Edit Listing Modal State
   const [editingListing, setEditingListing] = useState<Listing | null>(null);
   const [editTitle, setEditTitle] = useState('');
   const [editPrice, setEditPrice] = useState('');
+  const [editQuantity, setEditQuantity] = useState('');
+  const [relisting, setRelisting] = useState(false);
+  const [editPriceType, setEditPriceType] = useState<ReturnType<typeof priceType>>('Ask seller');
+  const [replacementPhotos, setReplacementPhotos] = useState<string[] | null>(null);
+  const [readingPhotos, setReadingPhotos] = useState(false);
   const [editDescription, setEditDescription] = useState('');
   const [editPickupSpot, setEditPickupSpot] = useState('');
   const [isUpdating, setIsUpdating] = useState(false);
+  const [visibilityBusy, setVisibilityBusy] = useState<string | null>(null);
 
   const loadData = async () => {
     try {
       const [u, allListings, saved, trades] = await Promise.all([
         getCurrentUser(),
-        getListings(),
+        getMyListings(),
         getWishlist(),
         getTrades()
       ]);
@@ -75,11 +106,11 @@ export const ProfilePage: React.FC = () => {
       if (u) {
         // Current user listings
         const mine = allListings.filter(
-          (l) => l.seller.id === u.id || l.collegeId === u.collegeId
+          (l) => l.seller.id === u.id
         );
         setMyListings(mine);
       } else {
-        setMyListings(allListings.slice(0, 4));
+        setMyListings([]);
       }
     } catch {
       showToast('Error loading student profile data', 'error');
@@ -95,25 +126,40 @@ export const ProfilePage: React.FC = () => {
   // ----------------------------------------------------------------
   // Listing Actions: Edit, Deactivate, Archive
   // ----------------------------------------------------------------
-  const handleOpenEdit = (listing: Listing) => {
+  const handleOpenEdit = (listing: Listing, relist = false) => {
+    setRelisting(relist);
+    setEditQuantity(String(relist ? 1 : listing.quantity ?? 0));
     setEditingListing(listing);
     setEditTitle(listing.title);
     setEditPrice(listing.price.toString());
+    setEditPriceType(priceType(listing));
+    setReplacementPhotos(null);
     setEditDescription(listing.description);
     setEditPickupSpot(listing.campusPickupSpot);
   };
 
   const handleSaveEdit = async () => {
-    if (!editingListing) return;
+    if (!editingListing || readingPhotos) return;
+    const canChangeStock = editingListing.status === 'Available' || relisting;
+    const stockChanged = canChangeStock && (relisting || Number(editQuantity) !== editingListing.quantity);
+    if (stockChanged && (!Number.isInteger(Number(editQuantity)) || Number(editQuantity) < 1 || Number(editQuantity) > 100)) {
+      showToast('Enter a whole quantity between 1 and 100', 'error'); return;
+    }
     setIsUpdating(true);
     try {
-      await updateListing(editingListing.id, {
+      const specs = { ...editingListing.specs };
+      if (editPriceType === 'Ask seller') delete specs[PRICE_TYPE_KEY]; else specs[PRICE_TYPE_KEY] = editPriceType;
+      const updated = await updateListing(editingListing.id, {
         title: editTitle,
         price: Number(editPrice) || editingListing.price,
         description: editDescription,
-        campusPickupSpot: editPickupSpot
+        campusPickupSpot: editPickupSpot,
+        specs,
+        ...(stockChanged ? {quantity: Number(editQuantity)} : {}),
+        ...(replacementPhotos ? {images: replacementPhotos} : {})
       });
-      showToast('Listing updated successfully!', 'success');
+      if (!updated) throw new Error('Update failed');
+      showToast(relisting ? 'Item relisted successfully!' : 'Listing updated successfully!', 'success');
       setEditingListing(null);
       await loadData();
     } catch {
@@ -123,31 +169,30 @@ export const ProfilePage: React.FC = () => {
     }
   };
 
-  const handleToggleDeactivate = async (listingId: string) => {
+  const handleToggleDeactivate = async (listing: Listing) => {
+    if (visibilityBusy) return;
+    const active = listing.status === 'Inactive';
+    setVisibilityBusy(listing.id);
     try {
-      const updated = await deactivateListing(listingId);
-      if (updated) {
-        showToast(
-          updated.status === 'Reserved'
-            ? 'Listing marked as Inactive/Reserved.'
-            : 'Listing reactivated and now Available!',
-          'info'
-        );
-        await loadData();
-      }
-    } catch {
-      showToast('Failed to change listing status', 'error');
+      const updated = await deactivateListing(listing.id, active);
+      if (!updated || (active ? !['Available', 'Sold'].includes(updated.status) : updated.status !== 'Inactive')) throw new Error('Listing status was not changed');
+      setMyListings(items => items.map(item => item.id === updated.id ? updated : item));
+      showToast(active ? 'Item reactivated successfully!' : 'Item deactivated successfully!', 'success');
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Failed to change listing status', 'error');
+    } finally {
+      setVisibilityBusy(null);
     }
   };
 
   const handleArchive = async (listingId: string) => {
-    if (!window.confirm('Are you sure you want to archive this listing? It will be removed from campus search.')) return;
+    if (!window.confirm('Delete this listing permanently from the marketplace? Existing trade and chat history will be retained.')) return;
     try {
-      await archiveListing(listingId);
-      showToast('Listing archived successfully.', 'info');
-      await loadData();
-    } catch {
-      showToast('Failed to archive listing', 'error');
+      if (!await archiveListing(listingId)) throw new Error('Delete failed');
+      setMyListings(items => items.filter(item => item.id !== listingId));
+      showToast('Listing deleted successfully.', 'success');
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Failed to delete listing', 'error');
     }
   };
 
@@ -157,9 +202,9 @@ export const ProfilePage: React.FC = () => {
     await loadData();
   };
 
-  if (loading || !user) {
+  if (loading) {
     return (
-      <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-10 space-y-6">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 space-y-6">
         <Skeleton variant="rectangular" className="h-48 w-full rounded-3xl" />
         <Skeleton variant="rectangular" className="h-12 w-80 rounded-2xl" />
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-6">
@@ -169,153 +214,65 @@ export const ProfilePage: React.FC = () => {
     );
   }
 
+  if (!user) return <div className="mx-auto max-w-3xl px-5 py-20"><EmptyState title="Profile unavailable" description="Sign in or retry loading your account." actionLabel="Sign in" onAction={() => navigate('/login')} /><Button variant="outline" onClick={() => { setLoading(true); void loadData(); }}>Retry</Button></div>;
+
+  const tabs = [
+    { id: 'details', label: 'Personal details', Icon: UserRound },
+    { id: 'orders', label: 'Buying orders', Icon: Package },
+    { id: 'listings', label: 'My listings', Icon: Tag },
+    { id: 'wishlist', label: 'Saved items', Icon: Heart },
+  ] as const;
+  const stats = [
+    { label: 'Bought', value: tradeHistory.filter(t => t.buyerId === user.id && t.status === 'Completed').reduce((sum, t) => sum + (t.quantity ?? 1), 0) },
+    { label: 'Listed', value: myListings.length },
+    { label: 'Saved', value: wishlistItems.length },
+    { label: 'Trades', value: tradeHistory.filter(t => t.status === 'Completed').length },
+  ];
   return (
-    <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
-      {/* 1. Verified Student ID Card Header */}
-      <div className="bg-gradient-to-br from-white to-[#FFF8EC] rounded-3xl p-6 sm:p-8 border-2 border-[#EFE6D8] shadow-md shadow-[#FFC72C]/10 space-y-6">
-        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-6 pb-6 border-b border-[#F2E7D7]">
-          {/* Avatar & Info */}
-          <div className="flex items-start gap-4 sm:gap-5">
-            <img
-              src={user.avatar}
-              alt={user.name}
-              className="w-20 h-20 rounded-3xl bg-[#FFF3C4] border-4 border-white shadow-md shadow-[#FF7A1A]/10 object-cover shrink-0"
-            />
-            <div className="space-y-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <h1 className="text-xl sm:text-2xl font-black text-[#1F1A17]">{user.name}</h1>
-                {/* Green Verified Badge (Not editable as requested) */}
-                <span
-                  title="Institutional Email Verified"
-                  className="inline-flex items-center gap-1 text-xs font-bold text-[#03543F] bg-[#DEF7EC] border border-[#84E1BC] px-2.5 py-0.5 rounded-full select-none"
-                >
-                  <ShieldCheck className="w-3.5 h-3.5 text-[#0E9F6E]" />
-                  <span>Verified Student</span>
-                </span>
-              </div>
-
-              {/* College (Not editable) */}
-              <p className="text-xs sm:text-sm font-bold text-[#FF7A1A]">
-                {user.collegeName} ({user.collegeShortName})
-              </p>
-
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[#6B625A] pt-1">
-                <span className="flex items-center gap-1">
-                  <GraduationCap className="w-3.5 h-3.5 text-[#8C6500]" />
-                  <span>{user.branch} (Sem {user.semester})</span>
-                </span>
-                <span className="flex items-center gap-1">
-                  <Mail className="w-3.5 h-3.5 text-[#8C6500]" />
-                  <span>{user.email}</span>
-                </span>
-              </div>
-            </div>
+    <div className="mx-auto max-w-7xl px-5 pt-8 pb-24 md:px-8">
+      <header className="rounded-2xl bg-forest-deep p-7 text-cream md:p-9">
+        <div className="flex flex-col gap-6 lg:flex-row lg:items-center">
+          <div className="grid h-16 w-16 shrink-0 place-items-center rounded-full bg-cream font-display text-3xl text-orange">{user.name.trim().charAt(0).toUpperCase() || 'U'}</div>
+          <div className="min-w-0 flex-1">
+            <h1 className="flex flex-wrap items-center gap-2 font-display text-3xl md:text-4xl">{user.name}{user.isVerified && <ShieldCheck size={22} className="text-[#FFC72C]" aria-label="Verified student" />}</h1>
+            <p className="mt-2 break-words text-sm text-cream/80">{user.collegeName} · {user.email}</p>
           </div>
-
-          {/* Quick stats pills */}
-          <div className="flex sm:flex-col gap-2 shrink-0">
-            <div className="px-4 py-2 bg-white rounded-2xl border border-[#EFE6D8] text-center shadow-2xs">
-              <span className="text-[10px] font-bold uppercase text-[#8C827A] block">Campus Trust</span>
-              <div className="flex items-center justify-center gap-1 text-sm font-black text-[#1F1A17]">
-                <Star className="w-4 h-4 fill-[#FF7A1A] text-[#FF7A1A]" />
-                <span>{user.rating} / 5.0</span>
-              </div>
-            </div>
-
-            <div className="px-4 py-2 bg-white rounded-2xl border border-[#EFE6D8] text-center shadow-2xs">
-              <span className="text-[10px] font-bold uppercase text-[#8C827A] block">PIN Trades</span>
-              <div className="flex items-center justify-center gap-1 text-sm font-black text-[#10B981]">
-                <CheckCircle2 className="w-4 h-4 text-[#10B981]" />
-                <span>{tradeHistory.filter(t => t.status === 'Completed').length || user.completedTrades} Done</span>
-              </div>
-            </div>
-
-            <button
-              type="button"
-              onClick={async () => {
-                await logout();
-                navigate('/login');
-              }}
-              className="px-3 py-1.5 rounded-2xl border border-[#F8B4B4] bg-[#FFF8EC] text-[#E5383B] hover:bg-[#FDE8E8] text-xs font-bold transition-colors cursor-pointer text-center"
-            >
-              Log Out
-            </button>
+          <div className="grid grid-cols-2 gap-3 text-center sm:grid-cols-4">
+            {stats.map(stat => <div key={stat.label} className="min-w-[78px] rounded-2xl bg-paper/10 px-4 py-3"><p className="font-display text-2xl">{stat.value}</p><p className="mt-1 text-[11px] uppercase tracking-wider text-cream/75">{stat.label}</p></div>)}
           </div>
         </div>
-
-        {/* Hostel & Registration Details */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
-          <div className="p-3.5 rounded-2xl bg-white border border-[#EFE6D8] space-y-0.5">
-            <span className="text-[#8C827A] font-semibold text-[11px] block">Campus Residence</span>
-            <span className="font-bold text-[#1F1A17]">{user.hostel || 'Hostel Campus'}</span>
-          </div>
-          <div className="p-3.5 rounded-2xl bg-white border border-[#EFE6D8] space-y-0.5">
-            <span className="text-[#8C827A] font-semibold text-[11px] block">Institutional Domain</span>
-            <span className="font-bold text-[#1F1A17] truncate block">{user.email.split('@')[1] || 'rvce.edu.in'}</span>
-          </div>
-          <div className="p-3.5 rounded-2xl bg-white border border-[#EFE6D8] space-y-0.5">
-            <span className="text-[#8C827A] font-semibold text-[11px] block">Student Since</span>
-            <span className="font-bold text-[#1F1A17]">{user.joinedDate}</span>
-          </div>
-        </div>
-      </div>
-
-      {/* 2. Navigation Tabs: My Listings, Wishlist, Order History */}
-      <div className="flex items-center gap-2 border-b-2 border-[#EFE6D8] pb-1 overflow-x-auto">
-        <button
-          onClick={() => setActiveTab('listings')}
-          className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl font-bold text-xs sm:text-sm transition-all cursor-pointer whitespace-nowrap ${
-            activeTab === 'listings'
-              ? 'bg-[#FF7A1A] text-white shadow-sm'
-              : 'text-[#6B625A] hover:bg-[#FFF3D6] hover:text-[#1F1A17]'
-          }`}
-        >
-          <Package className="w-4 h-4" />
-          <span>My Listings</span>
-          <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-white/20">
-            {myListings.length}
-          </span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab('wishlist')}
-          className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl font-bold text-xs sm:text-sm transition-all cursor-pointer whitespace-nowrap ${
-            activeTab === 'wishlist'
-              ? 'bg-[#FF7A1A] text-white shadow-sm'
-              : 'text-[#6B625A] hover:bg-[#FFF3D6] hover:text-[#1F1A17]'
-          }`}
-        >
-          <Heart className="w-4 h-4" />
-          <span>Wishlist</span>
-          <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-white/20">
-            {wishlistItems.length}
-          </span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab('orders')}
-          className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl font-bold text-xs sm:text-sm transition-all cursor-pointer whitespace-nowrap ${
-            activeTab === 'orders'
-              ? 'bg-[#FF7A1A] text-white shadow-sm'
-              : 'text-[#6B625A] hover:bg-[#FFF3D6] hover:text-[#1F1A17]'
-          }`}
-        >
-          <KeyRound className="w-4 h-4" />
-          <span>Order History</span>
-          <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-white/20">
-            {tradeHistory.length}
-          </span>
-        </button>
-      </div>
-
-      {/* 3. Tab Contents */}
+      </header>
+      <div className="mt-8 grid gap-7 lg:grid-cols-[250px_minmax(0,1fr)]">
+        <aside><nav aria-label="Profile sections" className="flex gap-1.5 overflow-x-auto rounded-2xl border border-line bg-paper p-2.5 lg:flex-col">
+          {tabs.map(({id,label,Icon}) => <button type="button" key={id} aria-pressed={activeTab === id} onClick={() => setActiveTab(id)} className={`flex shrink-0 items-center gap-3 rounded-xl px-4 py-3.5 text-left text-sm font-medium transition-colors ${activeTab === id ? 'bg-tan text-ink' : 'text-muted hover:bg-cream hover:text-ink'}`}><Icon size={18}/>{label}</button>)}
+          <button type="button" onClick={async () => { await logout(); navigate('/login'); }} className="shrink-0 rounded-xl px-4 py-3 text-left text-sm font-medium text-orange hover:bg-cream">Log out</button>
+        </nav></aside>
+        <section className="min-w-0 rounded-2xl border border-line bg-paper p-6 md:p-8">
+          {activeTab === 'details' && <div>
+            <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="font-display text-3xl">Personal details</h2>{!editingProfile && <Button variant="outline" icon={<Edit size={16}/>} onClick={() => { setProfileName(user.name); setProfileBranch(user.branch || ''); setEditingProfile(true); }}>Edit details</Button>}</div>
+            {editingProfile ? <form onSubmit={saveProfile} className="mt-6 space-y-5">
+              <label className="block text-sm font-medium">Full name<input required maxLength={120} value={profileName} onChange={e => setProfileName(e.target.value)} className="mt-2 w-full rounded-xl border border-line bg-cream px-4 py-3" /></label>
+              <label className="block text-sm font-medium">Branch or course<input maxLength={120} value={profileBranch} onChange={e => setProfileBranch(e.target.value)} className="mt-2 w-full rounded-xl border border-line bg-cream px-4 py-3" /></label>
+              <p className="text-sm text-muted">College and email are locked to your verified account.</p>
+              <div className="flex gap-3"><Button type="submit" isLoading={savingProfile}>Save changes</Button><Button type="button" variant="outline" disabled={savingProfile} onClick={() => setEditingProfile(false)}>Cancel</Button></div>
+            </form> : <dl className="mt-7 divide-y divide-line">
+              {[
+                ['Full name', user.name, false],
+                ['Branch or course', user.branch || '—', false],
+                ['Hostel or area', user.hostel || '—', false],
+                ['College', user.collegeName, true],
+                ['College email', user.email, true],
+              ].map(([label,value,locked]) => <div key={String(label)} className="flex flex-col gap-2 py-5 sm:flex-row sm:items-center sm:justify-between"><dt className="text-sm text-muted">{label}</dt><dd className="break-all text-sm font-medium sm:text-right">{value}{locked && <span className="ml-2 text-xs font-normal text-muted">(locked)</span>}</dd></div>)}
+            </dl>}
+            {!editingProfile && <p className="mt-5 border-t border-line pt-4 text-xs text-muted">{profileSaved ? 'Details updated during this session.' : 'Your verified campus profile.'}</p>}
+          </div>}
 
       {/* TAB 1: MY LISTINGS (With Edit, Deactivate, Archive) */}
       {activeTab === 'listings' && (
         <div className="space-y-6">
           <div className="flex items-center justify-between">
             <div>
-              <h2 className="text-xl font-black text-[#1F1A17]">Manage Your Listings</h2>
+              <h2 className="text-xl font-semibold text-[#1F1A17]">Manage Your Listings</h2>
               <p className="text-xs text-[#6B625A]">
                 Items posted to fellow students at {user.collegeShortName}. Update prices or mark items reserved.
               </p>
@@ -328,15 +285,15 @@ export const ProfilePage: React.FC = () => {
           </div>
 
           {myListings.length > 0 ? (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+            <div className="grid grid-cols-1 gap-4">
               {myListings.map((listing) => (
                 <div
                   key={listing.id}
-                  className="bg-white rounded-3xl p-5 border-2 border-[#EFE6D8] shadow-sm hover:border-[#FFC72C] transition-all flex flex-col justify-between gap-4"
+                  className="bg-white rounded-2xl p-5 border border-[#E8DFD3] shadow-sm hover:border-[#FFC72C] transition-all flex flex-col justify-between gap-4"
                 >
                   <div className="flex items-start gap-4">
-                    <img
-                      src={listing.images[0]}
+                    <ListingImage
+                      listing={listing}
                       alt={listing.title}
                       className="w-20 h-20 rounded-2xl object-cover border border-[#EFE6D8] shrink-0"
                     />
@@ -344,7 +301,7 @@ export const ProfilePage: React.FC = () => {
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-[10px] font-bold uppercase tracking-wider text-[#FF7A1A]">
                           {listing.category}
-                        </span>
+                        </span><PriceTypeBadge listing={listing}/>
                         {/* Status Label */}
                         <StatusBadge status={listing.status} size="sm" />
                       </div>
@@ -354,9 +311,11 @@ export const ProfilePage: React.FC = () => {
                       </h3>
 
                       <div className="flex items-center gap-3 text-xs text-[#6B625A]">
-                        <span className="font-black text-[#1F1A17]">
+                        <span className="font-semibold text-[#1F1A17]">
                           ₹{listing.price.toLocaleString('en-IN')}
                         </span>
+                        <span>·</span>
+                        <span>{listing.quantity ?? 0} in stock</span>
                         <span>·</span>
                         <span className="flex items-center gap-1">
                           <MapPin className="w-3 h-3 text-[#FF7A1A]" />
@@ -379,25 +338,28 @@ export const ProfilePage: React.FC = () => {
                         Edit
                       </Button>
 
+                      {listing.status === 'Sold' && <Button variant="primary" size="sm" disabled={visibilityBusy !== null} onClick={() => handleOpenEdit(listing, true)}>Relist</Button>}
                       {/* Deactivate / Reactivate Button */}
-                      <Button
+                      {(listing.status === 'Available' || listing.status === 'Inactive' || listing.status === 'Sold') && <Button
                         variant="outline"
                         size="sm"
+                        disabled={visibilityBusy !== null}
                         icon={<Power className="w-3 h-3 text-[#8C6500]" />}
-                        onClick={() => handleToggleDeactivate(listing.id)}
+                        onClick={() => handleToggleDeactivate(listing)}
                       >
-                        {listing.status === 'Reserved' ? 'Reactivate' : 'Deactivate'}
-                      </Button>
+                        {visibilityBusy === listing.id ? 'Updating…' : listing.status === 'Inactive' ? 'Reactivate' : 'Deactivate'}
+                      </Button>}
                     </div>
 
                     {/* Archive Button */}
                     <button
                       type="button"
                       onClick={() => handleArchive(listing.id)}
-                      title="Archive listing"
+                      title="Delete listing"
+                      disabled={visibilityBusy !== null}
                       className="p-2 rounded-xl text-[#E5383B] hover:bg-[#FDE8E8] transition-colors cursor-pointer"
                     >
-                      <Archive className="w-4 h-4" />
+                      <span className="inline-flex items-center gap-1.5 text-sm"><Trash2 className="w-4 h-4" /> Delete</span>
                     </button>
                   </div>
                 </div>
@@ -406,7 +368,7 @@ export const ProfilePage: React.FC = () => {
           ) : (
             <EmptyState
               title="No listings yet. Be the first to sell something!"
-              description="Have unused textbooks, a lab coat, or a cycle? List it on Campus Mart in 2 minutes for direct student handover."
+              description="Have unused textbooks, a lab coat, or a cycle? List it on UniOLX in 2 minutes for direct student handover."
               actionLabel="Post a Listing"
               onAction={() => navigate('/sell')}
             />
@@ -419,7 +381,7 @@ export const ProfilePage: React.FC = () => {
         <div className="space-y-6">
           <div className="flex items-center justify-between">
             <div>
-              <h2 className="text-xl font-black text-[#1F1A17]">Saved Campus Items</h2>
+              <h2 className="text-xl font-semibold text-[#1F1A17]">Saved Campus Items</h2>
               <p className="text-xs text-[#6B625A]">
                 Items you bookmarked for later consideration or campus trade
               </p>
@@ -457,9 +419,9 @@ export const ProfilePage: React.FC = () => {
         <div className="space-y-6">
           <div className="flex items-center justify-between">
             <div>
-              <h2 className="text-xl font-black text-[#1F1A17]">Campus Handover History</h2>
+              <h2 className="text-xl font-semibold text-[#1F1A17]">Buying orders</h2>
               <p className="text-xs text-[#6B625A]">
-                Past and ongoing in-person transactions verified with 6-digit PIN
+                Your existing campus handovers and PIN confirmations
               </p>
             </div>
             <Link to="/orders">
@@ -469,9 +431,9 @@ export const ProfilePage: React.FC = () => {
             </Link>
           </div>
 
-          {tradeHistory.length > 0 ? (
-            <div className="bg-white rounded-3xl border-2 border-[#EFE6D8] shadow-sm divide-y divide-[#F2E7D7] overflow-hidden">
-              {tradeHistory.map((trade) => {
+          {tradeHistory.some(t => t.buyerId === user.id) ? (
+            <div className="bg-white rounded-3xl border border-[#E8DFD3] shadow-sm divide-y divide-[#F2E7D7] overflow-hidden">
+              {tradeHistory.filter(t => t.buyerId === user.id).map((trade) => {
                 const isBuyer = user.id === trade.buyerId;
                 return (
                   <div
@@ -479,8 +441,8 @@ export const ProfilePage: React.FC = () => {
                     className="p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 hover:bg-[#FFFDF9] transition-colors"
                   >
                     <div className="flex items-start gap-4 min-w-0">
-                      <img
-                        src={trade.listingImage}
+                      <ListingImage
+                        listing={{title:trade.listingTitle, images:[trade.listingImage]}}
                         alt={trade.listingTitle}
                         className="w-14 h-14 rounded-2xl object-cover border border-[#EFE6D8] shrink-0"
                       />
@@ -490,7 +452,7 @@ export const ProfilePage: React.FC = () => {
                             #{trade.id.slice(-6).toUpperCase()}
                           </span>
                           <span
-                            className={`text-[10px] font-black uppercase px-2 py-0.5 rounded-full ${
+                            className={`text-[10px] font-semibold uppercase px-2 py-0.5 rounded-full ${
                               isBuyer
                                 ? 'bg-[#FFF3C4] text-[#8C6500]'
                                 : 'bg-[#DEF7EC] text-[#03543F]'
@@ -531,12 +493,15 @@ export const ProfilePage: React.FC = () => {
         </div>
       )}
 
+        </section>
+      </div>
+
       {/* Edit Listing Modal */}
       <Modal
         isOpen={!!editingListing}
-        onClose={() => setEditingListing(null)}
-        title="Edit Campus Listing"
-        subtitle="Update title, price, description, or pickup landmark"
+        onClose={() => {if (!readingPhotos && !isUpdating) setEditingListing(null);}}
+        title={relisting ? "Relist Campus Item" : "Edit Campus Listing"}
+        subtitle={relisting ? "Set the new stock to make this item available again" : "Update listing details and available stock"}
       >
         <div className="space-y-4 py-2">
           <div>
@@ -547,7 +512,7 @@ export const ProfilePage: React.FC = () => {
               type="text"
               value={editTitle}
               onChange={(e) => setEditTitle(e.target.value)}
-              className="w-full px-3.5 py-2.5 bg-[#FFFBF2] border-2 border-[#EFE6D8] rounded-2xl text-xs sm:text-sm text-[#1F1A17] outline-none focus:border-[#FF7A1A]"
+              className="w-full px-3.5 py-2.5 bg-[#FFFBF2] border border-[#E8DFD3] rounded-2xl text-xs sm:text-sm text-[#1F1A17] outline-none focus:border-[#FF7A1A]"
             />
           </div>
 
@@ -559,10 +524,34 @@ export const ProfilePage: React.FC = () => {
               type="number"
               value={editPrice}
               onChange={(e) => setEditPrice(e.target.value)}
-              className="w-full px-3.5 py-2.5 bg-[#FFFBF2] border-2 border-[#EFE6D8] rounded-2xl text-xs sm:text-sm text-[#1F1A17] outline-none focus:border-[#FF7A1A]"
+              className="w-full px-3.5 py-2.5 bg-[#FFFBF2] border border-[#E8DFD3] rounded-2xl text-xs sm:text-sm text-[#1F1A17] outline-none focus:border-[#FF7A1A]"
             />
           </div>
 
+          {(editingListing?.status === 'Available' || relisting) && <div>
+            <label htmlFor="edit-quantity" className="block text-xs font-bold uppercase text-[#6B625A] mb-1">Available quantity</label>
+            <input id="edit-quantity" type="number" min={1} max={100} step={1} value={editQuantity} onChange={e => setEditQuantity(e.target.value)} className="w-full px-3.5 py-2.5 bg-[#FFFBF2] border border-[#E8DFD3] rounded-2xl text-sm" />
+            <p className="mt-1 text-xs text-muted">{relisting ? 'New stock will make this listing available again. Previous trades are retained.' : 'Number of units currently available for sale.'}</p>
+          </div>}
+          {editingListing?.status === 'Sold' && !relisting && <p className="text-xs text-muted">This item is sold. Use Relist to add new stock.</p>}
+          {editingListing?.status === 'Inactive' && <p className="text-xs text-muted">Reactivate this item before changing stock.</p>}
+          <div>
+            <label className="block text-xs font-bold uppercase text-[#6B625A] mb-1" htmlFor="edit-price-type">Price negotiability</label>
+            <select id="edit-price-type" className="w-full px-3.5 py-2.5 bg-[#FFFBF2] border border-[#E8DFD3] rounded-2xl text-sm" value={editPriceType} onChange={e=>setEditPriceType(e.target.value as ReturnType<typeof priceType>)}>
+              <option>Ask seller</option><option>Negotiable</option><option>Fixed price</option>
+            </select>
+          </div>
+          <div>
+            <label className="block text-xs font-bold uppercase text-[#6B625A] mb-1" htmlFor="edit-photos">Replace listing photos (optional)</label>
+            <input id="edit-photos" type="file" multiple accept="image/jpeg,image/png,image/webp" disabled={readingPhotos} className="w-full text-xs" onChange={async e=>{
+              const files=Array.from(e.target.files || []);
+              if(!files.length)return;
+              if(files.length>5 || files.some(f=>!['image/jpeg','image/png','image/webp'].includes(f.type)||f.size>2*1024*1024)){showToast('Choose up to 5 JPEG, PNG or WebP photos, maximum 2 MB each','error');e.target.value='';return;}
+              setReadingPhotos(true);
+              try{setReplacementPhotos(await Promise.all(files.map(file=>new Promise<string>((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result));reader.onerror=reject;reader.readAsDataURL(file);}))))}catch{showToast('Could not read photos','error')}finally{setReadingPhotos(false)}
+            }}/>
+            <p className="mt-1 text-xs text-muted">{replacementPhotos ? `${replacementPhotos.length} new photos selected. These replace all existing photos when saved.` : 'Leave blank to keep existing photos. Upload actual item photos to restore missing images.'}</p>
+          </div>
           <div>
             <label className="block text-xs font-bold uppercase text-[#6B625A] mb-1">
               Campus Handover Landmark
@@ -571,7 +560,7 @@ export const ProfilePage: React.FC = () => {
               type="text"
               value={editPickupSpot}
               onChange={(e) => setEditPickupSpot(e.target.value)}
-              className="w-full px-3.5 py-2.5 bg-[#FFFBF2] border-2 border-[#EFE6D8] rounded-2xl text-xs sm:text-sm text-[#1F1A17] outline-none focus:border-[#FF7A1A]"
+              className="w-full px-3.5 py-2.5 bg-[#FFFBF2] border border-[#E8DFD3] rounded-2xl text-xs sm:text-sm text-[#1F1A17] outline-none focus:border-[#FF7A1A]"
             />
           </div>
 
@@ -583,7 +572,7 @@ export const ProfilePage: React.FC = () => {
               rows={3}
               value={editDescription}
               onChange={(e) => setEditDescription(e.target.value)}
-              className="w-full px-3.5 py-2.5 bg-[#FFFBF2] border-2 border-[#EFE6D8] rounded-2xl text-xs sm:text-sm text-[#1F1A17] outline-none focus:border-[#FF7A1A] resize-none"
+              className="w-full px-3.5 py-2.5 bg-[#FFFBF2] border border-[#E8DFD3] rounded-2xl text-xs sm:text-sm text-[#1F1A17] outline-none focus:border-[#FF7A1A] resize-none"
             />
           </div>
 
@@ -591,6 +580,7 @@ export const ProfilePage: React.FC = () => {
             <Button
               variant="outline"
               fullWidth
+              disabled={readingPhotos || isUpdating}
               onClick={() => setEditingListing(null)}
             >
               Cancel
@@ -599,9 +589,10 @@ export const ProfilePage: React.FC = () => {
               variant="primary"
               fullWidth
               isLoading={isUpdating}
+              disabled={readingPhotos}
               onClick={handleSaveEdit}
             >
-              Save Changes
+              {relisting ? "Relist Item" : "Save Changes"}
             </Button>
           </div>
         </div>

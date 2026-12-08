@@ -19,7 +19,7 @@ class BackendSettings(BaseSettings):
     cors_origins: str = Field(
         default=(
             "http://localhost:3000,http://localhost:3001,http://localhost:3002,"
-            "http://localhost:3003,http://localhost:5173"
+            "http://localhost:3003,http://localhost:5173,http://127.0.0.1:3000,http://127.0.0.1:8000"
         )
     )
     rag_data_path: Path = Field(default=Path("data/listings.json"), validation_alias="RAGOLX_DATA_PATH")
@@ -28,6 +28,7 @@ class BackendSettings(BaseSettings):
     email_sender_name: str = Field(default="UniOLX", validation_alias="EMAIL_SENDER_NAME")
     # Secret used to make and check trade PINs. If empty, the JWT secret is used instead.
     pin_secret: str = Field(default="", validation_alias="PIN_SECRET")
+    google_client_id: str = Field(default="", validation_alias="GOOGLE_CLIENT_ID")
     dev_mode: bool = Field(default=False, validation_alias="DEV_MODE")
 
     @property

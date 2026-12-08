@@ -40,8 +40,10 @@ class ListingCreate(BaseModel):
     specs: dict[str, Any] = Field(default_factory=dict)
     pickup_location: str | None = Field(default=None, max_length=200)
     quantity_total: int = Field(default=1, ge=1, le=100)
+    images: list[str] = Field(default_factory=list, max_length=5)
 
 class ListingUpdate(BaseModel):
+    quantity_available: int | None = Field(default=None, ge=1, le=100, strict=True)
     title: str | None = Field(default=None, max_length=200)
     description: str | None = Field(default=None, max_length=5000)
     price: int | None = Field(default=None, ge=0)
@@ -50,6 +52,7 @@ class ListingUpdate(BaseModel):
     pickup_location: str | None = Field(default=None, max_length=200)
     status: str | None = None
     specs: dict[str, Any] | None = None
+    images: list[str] | None = Field(default=None, max_length=5)
 
 
 class SearchRequest(BaseModel):
@@ -83,4 +86,4 @@ class ProfileUpdate(BaseModel):
 
 class HealthResponse(BaseModel):
     status: str
-    rag_indexed_listings: int
+    rag_indexed_listings: int | None

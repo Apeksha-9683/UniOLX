@@ -73,7 +73,7 @@ export const WishlistPage: React.FC = () => {
             <Heart className="w-3.5 h-3.5 fill-[#E5383B] text-[#E5383B]" />
             <span>Saved Campus Wishlist</span>
           </div>
-          <h1 className="text-3xl font-black text-[#1F1A17] tracking-tight">
+          <h1 className="text-3xl font-semibold text-[#1F1A17] tracking-tight">
             My Saved Items
           </h1>
           <p className="text-xs sm:text-sm text-[#6B625A] mt-1">
@@ -90,7 +90,7 @@ export const WishlistPage: React.FC = () => {
 
       {/* Summary Stats Strip (When items exist) */}
       {!loading && savedItems.length > 0 && (
-        <div className="bg-gradient-to-r from-[#FFF8EC] via-[#FFF3D6] to-[#FFE8D6] rounded-3xl p-6 border-2 border-[#FFD966] shadow-sm flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
+        <div className="bg-gradient-to-r from-[#FFF8EC] via-[#FFF3D6] to-[#FFE8D6] rounded-2xl p-6 border-2 border-[#FFD966] shadow-sm flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
           <div className="flex items-center gap-4">
             <div className="w-12 h-12 rounded-2xl bg-[#FF7A1A] text-white flex items-center justify-center font-bold text-lg shadow-sm">
               {savedItems.length}
@@ -108,12 +108,12 @@ export const WishlistPage: React.FC = () => {
           <div className="flex flex-wrap items-center gap-4 text-xs font-semibold">
             <div className="p-3 bg-white rounded-2xl border border-[#EFE6D8] text-center shadow-2xs">
               <span className="text-[10px] text-[#8C827A] block uppercase font-bold">Total Budget</span>
-              <span className="font-black text-sm text-[#1F1A17]">₹{totalValue.toLocaleString('en-IN')}</span>
+              <span className="font-semibold text-sm text-[#1F1A17]">₹{totalValue.toLocaleString('en-IN')}</span>
             </div>
 
             <div className="p-3 bg-white rounded-2xl border border-[#EFE6D8] text-center shadow-2xs">
               <span className="text-[10px] text-[#8C827A] block uppercase font-bold">Campus Savings</span>
-              <span className="font-black text-sm text-[#0E9F6E]">Save ₹{totalSavedMoney.toLocaleString('en-IN')} ({avgSavings}%)</span>
+              <span className="font-semibold text-sm text-[#0E9F6E]">Save ₹{totalSavedMoney.toLocaleString('en-IN')} ({avgSavings}%)</span>
             </div>
           </div>
         </div>

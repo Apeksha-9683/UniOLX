@@ -145,3 +145,39 @@ main > * {
 button:not(:disabled):active {
   transform: scale(0.98);
 }
+
+
+
+/* CampusMart layout tokens mapped to the existing UniOLX palette. */
+@theme {
+  --color-cream: #FFF8EC;      /* page background: warm sand */
+  --color-paper: #FFFFFF;      /* cards and panels: light oat */
+  --color-forest: #FF7A1A;     /* primary: muted pine */
+  --color-forest-deep: #1F1A17;/* bands and footers */
+  --color-ink: #1F1A17;
+  --color-muted: #6B625A;
+  --color-tan: #FFE2BF;
+  --color-mintchip: #FFF3C4;   /* sage chips */
+  --color-line: #E8DFD3;
+  --color-orange: #FF7A1A;     /* clay accent, kept quiet */
+
+  --font-display: 'Newsreader', Georgia, serif;
+  --font-sans: 'Instrument Sans', system-ui, -apple-system, sans-serif;
+
+  --animate-float: float 7s ease-in-out infinite;
+  --animate-spin-slow: spin-slow 28s linear infinite;
+
+  @keyframes float {
+    0%, 100% { transform: translateY(0px); }
+    50% { transform: translateY(-12px); }
+  }
+  @keyframes spin-slow {
+    to { transform: rotate(360deg); }
+  }
+}
+
+
+body { font-family: 'Instrument Sans', system-ui, sans-serif; }
+h1, h2 { font-family: 'Newsreader', Georgia, serif; font-weight: 500 !important; }
+.no-scrollbar { scrollbar-width: none; }
+.no-scrollbar::-webkit-scrollbar { display:none; }

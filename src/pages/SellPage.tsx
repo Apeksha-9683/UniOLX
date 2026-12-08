@@ -1,3 +1,4 @@
+import { PRICE_TYPE_KEY } from '../utils/listingPresentation';
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { createListing, getColleges } from '../api';
@@ -38,6 +39,7 @@ export const SellPage: React.FC = () => {
   const [category, setCategory] = useState<ListingCategory>('Textbooks');
   const [description, setDescription] = useState('');
   const [price, setPrice] = useState<number | ''>('');
+  const [priceType, setPriceType] = useState<'Negotiable' | 'Fixed price'>('Fixed price');
   const [originalPrice, setOriginalPrice] = useState<number | ''>('');
   const [condition, setCondition] = useState<ListingCondition>('Like New');
   const [quantity, setQuantity] = useState(1);
@@ -45,8 +47,7 @@ export const SellPage: React.FC = () => {
   const [customSpot, setCustomSpot] = useState('');
 
   // Photos (up to 5)
-  const defaultPhoto = 'https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?w=600&auto=format&fit=crop&q=80';
-  const [photos, setPhotos] = useState<string[]>([defaultPhoto]);
+  const [photos, setPhotos] = useState<string[]>([]);
   const [newPhotoUrl, setNewPhotoUrl] = useState('');
   const [isDragging, setIsDragging] = useState(false);
 
@@ -78,6 +79,7 @@ export const SellPage: React.FC = () => {
         if (parsed.title) setTitle(parsed.title);
         if (parsed.description) setDescription(parsed.description);
         if (parsed.price) setPrice(parsed.price);
+        if (parsed.priceType === 'Negotiable' || parsed.priceType === 'Fixed price') setPriceType(parsed.priceType);
         if (parsed.originalPrice) setOriginalPrice(parsed.originalPrice);
         if (parsed.category) setCategory(parsed.category);
         if (parsed.condition) setCondition(parsed.condition);
@@ -100,6 +102,10 @@ export const SellPage: React.FC = () => {
   // Photo handlers
   const handleAddPhotoUrl = () => {
     if (!newPhotoUrl.trim()) return;
+    if (!newPhotoUrl.trim().startsWith('https://')) {
+      showToast('Use an HTTPS image URL', 'error');
+      return;
+    }
     if (photos.length >= 5) {
       showToast('Maximum 5 photos allowed per listing', 'error');
       return;
@@ -120,21 +126,23 @@ export const SellPage: React.FC = () => {
   const handleFileDrop = (e: React.DragEvent) => {
     e.preventDefault();
     setIsDragging(false);
-    if (photos.length >= 5) {
-      showToast('Maximum 5 photos allowed', 'error');
-      return;
-    }
+    void addFiles(Array.from(e.dataTransfer.files));
+  };
 
-    // Realistic simulation of uploaded student item images
-    const samplePool = [
-      'https://images.unsplash.com/photo-1594980596870-8aa52a78d8cd?w=600&auto=format&fit=crop&q=80',
-      'https://images.unsplash.com/photo-1485965120184-e220f721d03e?w=600&auto=format&fit=crop&q=80',
-      'https://images.unsplash.com/photo-1582533561751-ef6f6ab93a2e?w=600&auto=format&fit=crop&q=80',
-      'https://images.unsplash.com/photo-1588872657578-7efd1f1555ed?w=600&auto=format&fit=crop&q=80'
-    ];
-    const picked = samplePool[photos.length % samplePool.length];
-    setPhotos([...photos, picked]);
-    showToast('Photo uploaded from device!', 'success');
+  const addFiles = async (files: File[]) => {
+    const valid = files.filter(f => ['image/jpeg', 'image/png', 'image/webp'].includes(f.type) && f.size <= 2 * 1024 * 1024);
+    if (valid.length !== files.length) showToast('Use JPEG, PNG or WebP images up to 2 MB', 'error');
+    try {
+      const urls = await Promise.all(valid.slice(0, Math.max(0, 5 - photos.length)).map(file => new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result));
+        reader.onerror = reject;
+        reader.readAsDataURL(file);
+      })));
+      setPhotos(previous => [...previous, ...urls].slice(0, 5));
+    } catch {
+      showToast('Could not read the selected image', 'error');
+    }
   };
 
   // Specs handlers
@@ -186,6 +194,7 @@ export const SellPage: React.FC = () => {
       title,
       description,
       price,
+      priceType,
       originalPrice,
       category,
       condition,
@@ -219,6 +228,7 @@ export const SellPage: React.FC = () => {
         }
       });
 
+      specsRecord[PRICE_TYPE_KEY] = priceType;
       const newListing = await createListing({
         title: title.trim(),
         description: description.trim(),
@@ -268,7 +278,7 @@ export const SellPage: React.FC = () => {
       hostelOrArea: user?.hostel || 'Cauvery Hostel'
     },
     images: photos,
-    specs: {},
+    specs: { [PRICE_TYPE_KEY]: priceType },
     tags: [category.toLowerCase()],
     postedAt: 'Just now',
     quantity
@@ -283,7 +293,7 @@ export const SellPage: React.FC = () => {
             <ShieldCheck className="w-3.5 h-3.5 text-[#0E9F6E]" />
             <span>Campus Seller Mode ({activeCollege?.shortName || 'RVCE'})</span>
           </div>
-          <h1 className="text-3xl sm:text-4xl font-black text-[#1F1A17] tracking-tight">
+          <h1 className="text-4xl sm:text-5xl font-display text-[#1F1A17] tracking-tight">
             Sell to College Students
           </h1>
           <p className="text-xs sm:text-sm text-[#6B625A] mt-1">
@@ -301,7 +311,7 @@ export const SellPage: React.FC = () => {
       {/* 2-Column Split: Form on Left, Live ProductCard Preview on Right */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
         {/* Left Column: Guided Form */}
-        <div className="lg:col-span-7 bg-white rounded-3xl p-6 sm:p-8 border-2 border-[#EFE6D8] shadow-sm space-y-6">
+        <div className="lg:col-span-8 bg-white rounded-2xl p-6 sm:p-8 border border-[#E8DFD3] shadow-sm space-y-6">
           <form onSubmit={handlePublish} className="space-y-6">
             {/* 1. Photo Upload (Drag & Drop, Max 5) */}
             <div className="space-y-3">
@@ -328,9 +338,13 @@ export const SellPage: React.FC = () => {
                   Drag and drop item photos here, or click to browse
                 </p>
                 <p className="text-[11px] text-[#6B625A] mt-0.5">
-                  JPEG, PNG, WebP up to 5MB (Max 5 photos)
+                  JPEG, PNG, WebP up to 2 MB (Max 5 photos)
                 </p>
 
+                <label className="inline-block cursor-pointer mt-2 text-orange font-semibold text-xs">
+                  Choose photos
+                  <input type="file" multiple accept="image/jpeg,image/png,image/webp" className="sr-only" onChange={e => { void addFiles(Array.from(e.target.files || [])); e.target.value = ''; }} />
+                </label>
                 {/* Photo URL option */}
                 <div className="mt-3 flex gap-2 max-w-md mx-auto">
                   <input
@@ -411,7 +425,7 @@ export const SellPage: React.FC = () => {
                   <label className="block text-xs font-bold uppercase tracking-wider text-[#6B625A] mb-1.5">
                     Quantity Available
                   </label>
-                  <div className="flex items-center gap-3 bg-[#FFFBF2] border-2 border-[#EFE6D8] rounded-2xl px-3 py-1.5">
+                  <div className="flex items-center gap-3 bg-[#FFFBF2] border border-[#E8DFD3] rounded-2xl px-3 py-1.5">
                     <button
                       type="button"
                       onClick={() => setQuantity((q) => Math.max(1, q - 1))}
@@ -419,7 +433,7 @@ export const SellPage: React.FC = () => {
                     >
                       <Minus className="w-3.5 h-3.5" />
                     </button>
-                    <span className="font-black text-sm text-[#1F1A17] flex-1 text-center">
+                    <span className="font-semibold text-sm text-[#1F1A17] flex-1 text-center">
                       {quantity} unit{quantity > 1 ? 's' : ''}
                     </span>
                     <button
@@ -459,6 +473,12 @@ export const SellPage: React.FC = () => {
                 helperText="Displays discount percentage to juniors"
               />
             </div>
+
+            <fieldset className="space-y-2 pt-2 border-t border-[#F2E7D7]">
+              <legend className="text-xs font-bold uppercase tracking-wider text-[#6B625A]">Price negotiability</legend>
+              <div className="flex flex-wrap gap-3">{(['Negotiable','Fixed price'] as const).map(value => <label key={value} className={`flex items-center gap-2 rounded-full border px-4 py-2 text-sm cursor-pointer ${priceType===value?'border-[#FF7A1A] bg-[#FFE8CB]':'border-[#EFE6D8] bg-white'}`}><input type="radio" name="priceType" value={value} checked={priceType===value} onChange={()=>setPriceType(value)}/>{value}</label>)}</div>
+              <p className="text-xs text-muted">Let buyers know whether they can discuss the price in chat.</p>
+            </fieldset>
 
             {/* 4. Condition Chips */}
             <div className="space-y-2 pt-2 border-t border-[#F2E7D7]">
@@ -608,8 +628,8 @@ export const SellPage: React.FC = () => {
         </div>
 
         {/* Right Column: Live Product-Card Preview */}
-        <div className="lg:col-span-5 space-y-4 lg:sticky lg:top-28">
-          <div className="bg-[#FFF8EC] rounded-3xl p-5 border-2 border-[#FFD966] space-y-2">
+        <div className="lg:col-span-4 space-y-4 lg:sticky lg:top-28">
+          <div className="bg-[#FFF8EC] rounded-2xl p-5 border-2 border-[#FFD966] space-y-2">
             <div className="flex items-center gap-2">
               <Sparkles className="w-4 h-4 text-[#FF7A1A]" />
               <h3 className="font-extrabold text-sm text-[#1F1A17]">

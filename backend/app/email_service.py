@@ -7,21 +7,23 @@ from backend.app.config import get_settings
 logger = logging.getLogger(__name__)
 
 
-def send_otp(to_email: str, code: str) -> bool:
+def send_otp(to_email: str, code: str, purpose: str = "verification") -> bool:
     settings = get_settings()
-    if settings.dev_mode:
+    if settings.dev_mode and purpose not in ("password_reset", "google_signup"):
         print(f"DEV_MODE: verification code for {to_email} is {code}")
         return True
-    if not settings.email_api_key:
+    if not settings.email_api_key or (purpose == "google_signup" and not settings.email_sender):
+        logger.error("Brevo API key or sender email is not configured")
         return False
+    label = {"password_reset": "password reset", "google_signup": "college verification"}.get(purpose, "verification")
     try:
         response = httpx.post(
             "https://api.brevo.com/v3/smtp/email",
             headers={"api-key": settings.email_api_key},
             json={
-                "subject": "UniOLX verification code",
-                "textContent": f"Hi, your UniOLX verification code is {code}. It expires in 10 minutes.",
-                "htmlContent": f"Hi, your UniOLX verification code is <b>{code}</b>. It expires in 10 minutes.",
+                "subject": f"UniOLX {label} code",
+                "textContent": f"Hi, your UniOLX {label} code is {code}. It expires in 10 minutes.",
+                "htmlContent": f"Hi, your UniOLX {label} code is <b>{code}</b>. It expires in 10 minutes.",
                 "sender": {"name": settings.email_sender_name, "email": settings.email_sender},
                 "to": [{"email": to_email}],
             },

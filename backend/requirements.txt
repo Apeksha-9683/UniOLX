@@ -16,6 +16,7 @@ psycopg[binary]>=3.2,<4
 
 # --- Sending the sign-up OTP emails (Brevo) ---
 httpx>=0.27,<1
+google-auth[requests]>=2.35,<3
 
 # --- AI search (Campus Buddy) ---
 chromadb>=0.6,<2

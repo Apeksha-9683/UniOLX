@@ -1,3 +1,6 @@
+import { ListingImage } from '../components/ui/ListingImage';
+import { PriceTypeBadge } from '../components/ui/PriceTypeBadge';
+import { PRICE_TYPE_KEY } from '../utils/listingPresentation';
 import React, { useState, useEffect } from 'react';
 import { useParams, useNavigate, Link, useSearchParams } from 'react-router-dom';
 import { getListingById, createOrGetConversation, createTrade, toggleWishlist } from '../api';
@@ -182,11 +185,11 @@ export const ListingDetailPage: React.FC = () => {
       {/* Main Grid: Gallery on left, Details on right */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
         {/* Left Column: Image Gallery with Thumbnails & Safety Tip */}
-        <div className="lg:col-span-7 space-y-6">
+        <div className="lg:col-span-6 space-y-6">
           {/* Main Hero Image */}
-          <div className="relative aspect-[4/3] rounded-3xl overflow-hidden bg-white border-2 border-[#EFE6D8] shadow-md shadow-[#FFC72C]/10 group">
-            <img
-              src={listing.images[selectedImageIndex] || listing.images[0]}
+          <div className="relative aspect-[4/3] rounded-3xl overflow-hidden bg-white border border-[#E8DFD3] shadow-md shadow-[#FFC72C]/10 group">
+            <ListingImage
+              listing={listing} imageIndex={selectedImageIndex}
               alt={listing.title}
               referrerPolicy="no-referrer"
               className="w-full h-full object-cover transition-transform duration-300"
@@ -202,7 +205,7 @@ export const ListingDetailPage: React.FC = () => {
 
             {/* Discount Badge */}
             {discountPercent && discountPercent > 5 && (
-              <div className="absolute bottom-4 left-4 bg-[#E5383B] text-white text-xs font-black px-3.5 py-1 rounded-full shadow-md">
+              <div className="absolute bottom-4 left-4 bg-[#E5383B] text-white text-xs font-semibold px-3.5 py-1 rounded-full shadow-md">
                 {discountPercent}% OFF Original MRP
               </div>
             )}
@@ -233,7 +236,7 @@ export const ListingDetailPage: React.FC = () => {
           {/* Gallery Thumbnails Strip */}
           {listing.images.length > 1 && (
             <div className="flex items-center gap-3 overflow-x-auto pb-1">
-              {listing.images.map((img, idx) => {
+              {listing.images.map((_, idx) => {
                 const isSelected = selectedImageIndex === idx;
                 return (
                   <button
@@ -246,8 +249,8 @@ export const ListingDetailPage: React.FC = () => {
                         : 'border-[#EFE6D8] hover:border-[#FFC72C] opacity-75 hover:opacity-100'
                     }`}
                   >
-                    <img
-                      src={img}
+                    <ListingImage
+                      listing={listing} imageIndex={idx}
                       alt={`Thumbnail ${idx + 1}`}
                       className="w-full h-full object-cover"
                       referrerPolicy="no-referrer"
@@ -278,24 +281,25 @@ export const ListingDetailPage: React.FC = () => {
         </div>
 
         {/* Right Column: Title, Price, Quantity, Actions, Seller & Specs */}
-        <div className="lg:col-span-5 space-y-6">
+        <div className="lg:col-span-6 space-y-6">
           {/* Main Action & Pricing Card */}
-          <div className="bg-white rounded-3xl p-6 sm:p-7 border-2 border-[#EFE6D8] shadow-sm space-y-5">
+          <div className="bg-white rounded-2xl p-6 sm:p-7 border border-[#E8DFD3] shadow-sm space-y-5">
             {/* Category & Title */}
             <div>
               <span className="text-xs font-bold text-[#FF7A1A] uppercase tracking-wider">
                 {listing.category}
               </span>
-              <h1 className="text-xl sm:text-2xl font-black text-[#1F1A17] mt-1 leading-snug">
+              <h1 className="text-3xl sm:text-4xl font-display text-[#1F1A17] mt-2 leading-snug">
                 {listing.title}
               </h1>
             </div>
 
             {/* Price Box */}
-            <div className="flex items-baseline gap-3 p-4 rounded-2xl bg-[#FFFBF2] border border-[#EFE6D8]">
-              <span className="text-3xl font-black text-[#1F1A17]">
+            <div className="flex flex-wrap items-center gap-3 py-3 border-b border-line">
+              <span className="text-3xl font-semibold text-[#1F1A17]">
                 ₹{listing.price.toLocaleString('en-IN')}
               </span>
+              <PriceTypeBadge listing={listing}/>
               {listing.originalPrice > listing.price && (
                 <span className="text-sm sm:text-base text-[#A4998E] line-through font-semibold">
                   ₹{listing.originalPrice.toLocaleString('en-IN')}
@@ -371,6 +375,7 @@ export const ListingDetailPage: React.FC = () => {
               </div>
             )}
 
+            <p className="text-sm text-muted">Arrange payment directly with the seller. UniOLX does not process payments.</p>
             {/* Action Buttons */}
             {!isSeller ? (
               <div className="space-y-3 pt-2">
@@ -428,7 +433,7 @@ export const ListingDetailPage: React.FC = () => {
           </div>
 
           {/* Seller Card */}
-          <div className="bg-white rounded-3xl p-6 border-2 border-[#EFE6D8] shadow-sm space-y-4">
+          <div className="bg-white rounded-2xl p-6 border border-[#E8DFD3] shadow-sm space-y-4">
             <h3 className="text-xs font-bold uppercase tracking-wider text-[#6B625A]">
               Seller Details
             </h3>
@@ -465,15 +470,15 @@ export const ListingDetailPage: React.FC = () => {
           </div>
 
           {/* Specifications Table */}
-          {Object.keys(listing.specs || {}).length > 0 && (
-            <div className="bg-white rounded-3xl p-6 border-2 border-[#EFE6D8] shadow-sm space-y-3">
+          {Object.keys(listing.specs || {}).some(key => key !== PRICE_TYPE_KEY) && (
+            <div className="bg-white rounded-2xl p-6 border border-[#E8DFD3] shadow-sm space-y-3">
               <h3 className="text-xs font-bold uppercase tracking-wider text-[#6B625A]">
                 Specifications
               </h3>
               <div className="overflow-hidden rounded-2xl border border-[#EFE6D8]">
                 <table className="w-full text-xs text-left">
                   <tbody className="divide-y divide-[#EFE6D8]">
-                    {Object.entries(listing.specs).map(([specKey, specVal]) => (
+                    {Object.entries(listing.specs).filter(([key]) => key !== PRICE_TYPE_KEY).map(([specKey, specVal]) => (
                       <tr key={specKey} className="hover:bg-[#FFFDF9]">
                         <td className="px-4 py-2.5 font-bold text-[#6B625A] bg-[#FFF8EC]/60 w-1/3">
                           {specKey}
@@ -490,7 +495,7 @@ export const ListingDetailPage: React.FC = () => {
           )}
 
           {/* Item Description */}
-          <div className="bg-white rounded-3xl p-6 border-2 border-[#EFE6D8] shadow-sm space-y-2">
+          <div className="bg-white rounded-2xl p-6 border border-[#E8DFD3] shadow-sm space-y-2">
             <h3 className="text-xs font-bold uppercase tracking-wider text-[#6B625A]">
               Item Description
             </h3>

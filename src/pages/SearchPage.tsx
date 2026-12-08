@@ -1,3 +1,5 @@
+import { PriceTypeBadge } from '../components/ui/PriceTypeBadge';
+import { ListingImage } from '../components/ui/ListingImage';
 import React, { useState, useEffect, useRef } from 'react';
 import { useSearchParams, useNavigate, Link } from 'react-router-dom';
 import { searchListingsWithAI, createOrGetConversation, toggleWishlist } from '../api';
@@ -296,7 +298,7 @@ export const SearchPage: React.FC = () => {
 
             {/* Heading */}
             <div className="space-y-2">
-              <h1 className="text-3xl sm:text-4xl font-black text-[#1F1A17] tracking-tight">
+              <h1 className="text-3xl sm:text-4xl font-semibold text-[#1F1A17] tracking-tight">
                 What are you looking for?
               </h1>
               <p className="text-sm sm:text-base text-[#6B625A] max-w-lg mx-auto leading-relaxed">
@@ -422,7 +424,7 @@ export const SearchPage: React.FC = () => {
                       <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-[#FFC72C] to-[#FF7A1A] text-white flex items-center justify-center shrink-0 shadow-md shadow-[#FF7A1A]/20 animate-spin">
                         <Sparkles className="w-5 h-5" />
                       </div>
-                      <div className="bg-white border-2 border-[#EFE6D8] p-5 rounded-2xl rounded-tl-none shadow-sm space-y-1.5 flex-1 max-w-lg">
+                      <div className="bg-white border border-[#E8DFD3] p-5 rounded-2xl rounded-tl-none shadow-sm space-y-1.5 flex-1 max-w-lg">
                         <div className="flex items-center gap-2 text-sm font-bold text-[#1F1A17]">
                           <span className="w-2 h-2 rounded-full bg-[#FF7A1A] animate-ping" />
                           <span>Campus Buddy is thinking...</span>
@@ -441,7 +443,7 @@ export const SearchPage: React.FC = () => {
 
                       <div className="space-y-5 flex-1 min-w-0">
                         {/* Header Box: Summary & Understood Chips */}
-                        <div className="bg-white border-2 border-[#EFE6D8] p-5 sm:p-6 rounded-3xl rounded-tl-none shadow-sm space-y-4">
+                        <div className="bg-white border border-[#E8DFD3] p-5 sm:p-6 rounded-3xl rounded-tl-none shadow-sm space-y-4">
                           <div className="flex items-center justify-between flex-wrap gap-2">
                             <div className="flex items-center gap-2">
                               <span className="font-extrabold text-sm text-[#1F1A17]">Campus Buddy</span>
@@ -527,12 +529,12 @@ export const SearchPage: React.FC = () => {
                             {turn.data.results.map(({ listing, matchScore, matchReasons, unmatchedReasons }) => (
                               <div
                                 key={listing.id}
-                                className="group bg-white rounded-3xl p-5 sm:p-6 border-2 border-[#EFE6D8] hover:border-[#FFC72C] shadow-sm hover:shadow-lg hover:shadow-[#FFC72C]/10 transition-all flex flex-col md:flex-row gap-6 items-start justify-between"
+                                className="group bg-white rounded-2xl p-5 sm:p-6 border border-[#E8DFD3] hover:border-[#FFC72C] shadow-sm hover:shadow-lg hover:shadow-[#FFC72C]/10 transition-all flex flex-col md:flex-row gap-6 items-start justify-between"
                               >
                                 {/* Thumbnail Image & Match Badge */}
                                 <div className="relative w-full md:w-56 aspect-[4/3] rounded-2xl overflow-hidden bg-[#FFF8EC] shrink-0 border border-[#EFE6D8]">
-                                  <img
-                                    src={listing.images[0]}
+                                  <ListingImage
+                                    listing={listing}
                                     alt={listing.title}
                                     referrerPolicy="no-referrer"
                                     className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
@@ -562,6 +564,7 @@ export const SearchPage: React.FC = () => {
                                   <div>
                                     <div className="flex items-center gap-2 mb-1 flex-wrap">
                                       <StatusBadge status={listing.status} size="sm" />
+                                      <PriceTypeBadge listing={listing}/>
                                       <span className="text-[11px] font-bold text-[#8C6500] bg-[#FFF3C4] px-2 py-0.5 rounded-full">
                                         {listing.condition}
                                       </span>
@@ -580,7 +583,7 @@ export const SearchPage: React.FC = () => {
 
                                   {/* Price */}
                                   <div className="flex items-baseline gap-2">
-                                    <span className="text-2xl font-black text-[#1F1A17]">
+                                    <span className="text-2xl font-semibold text-[#1F1A17]">
                                       ₹{listing.price.toLocaleString('en-IN')}
                                     </span>
                                     {listing.originalPrice > listing.price && (
@@ -664,13 +667,13 @@ export const SearchPage: React.FC = () => {
                           </div>
                         ) : !turn.data.isVagueOrGreeting ? (
                           /* No Results State with Specific Suggestions */
-                          <div className="bg-white rounded-3xl p-8 border-2 border-[#EFE6D8] text-center space-y-6">
+                          <div className="bg-white rounded-2xl p-8 border border-[#E8DFD3] text-center space-y-6">
                             <div className="w-14 h-14 rounded-2xl bg-[#FFF3C4] border-2 border-[#FFD966] text-[#FF7A1A] flex items-center justify-center mx-auto">
                               <PackageOpen className="w-7 h-7 text-[#FF7A1A]" />
                             </div>
 
                             <div className="space-y-1.5 max-w-md mx-auto">
-                              <h3 className="text-xl font-black text-[#1F1A17]">
+                              <h3 className="text-xl font-semibold text-[#1F1A17]">
                                 No listings yet. Be the first to sell something!
                               </h3>
                               <p className="text-xs sm:text-sm text-[#6B625A] leading-relaxed">
@@ -713,8 +716,8 @@ export const SearchPage: React.FC = () => {
                                       to={`/listing/${listing.id}`}
                                       className="p-3 rounded-2xl bg-[#FFFDF9] border border-[#EFE6D8] hover:border-[#FF7A1A] transition-all flex items-center gap-3 group"
                                     >
-                                      <img
-                                        src={listing.images[0]}
+                                      <ListingImage
+                                        listing={listing}
                                         alt={listing.title}
                                         className="w-14 h-14 rounded-xl object-cover border border-[#EFE6D8] shrink-0"
                                       />
@@ -724,6 +727,7 @@ export const SearchPage: React.FC = () => {
                                             ₹{listing.price.toLocaleString('en-IN')}
                                           </span>
                                           <StatusBadge status={listing.status} size="sm" />
+                                      <PriceTypeBadge listing={listing}/>
                                         </div>
                                         <p className="text-xs font-bold text-[#1F1A17] truncate group-hover:text-[#FF7A1A]">
                                           {listing.title}

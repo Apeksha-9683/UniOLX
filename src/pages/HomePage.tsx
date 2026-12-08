@@ -1,505 +1,287 @@
-import React, { useState, useEffect } from 'react';
-import { useNavigate, Link } from 'react-router-dom';
-import { ProductCard } from '../components/ui/ProductCard';
-import { Button } from '../components/ui/Button';
-import { Chip } from '../components/ui/Chip';
-import { Skeleton } from '../components/ui/Skeleton';
-import { useToast } from '../components/ui/Toast';
-import { useAuth } from '../context/AuthContext';
+import { useRef, useState, useEffect } from 'react';
+import { Link } from 'react-router-dom';
+import { motion, useScroll, useTransform } from 'motion/react';
+import { ArrowRight, Bike, MapPin, ShoppingBag, MessageSquare, Sparkles, Star } from 'lucide-react';
 import { getListings } from '../api';
 import { Listing } from '../types';
-import {
-  Sparkles,
-  ShieldCheck,
-  KeyRound,
-  Users,
-  MapPin,
-  ArrowRight,
-  BookOpen,
-  Laptop,
-  Bike,
-  Home as HomeIcon,
-  Compass,
-  Mic,
-  MicOff,
-  Check,
-  X,
-  MessageSquare,
-  Search,
-  Flame,
-  Star,
-  CheckCircle2,
-  Clock,
-  Layers,
-  Zap,
-  PackageOpen,
-  Plus
-} from 'lucide-react';
-import {
-  CampusDoodleBicycle,
-  CampusDoodleBook,
-  CampusDoodleChai,
-  CampusDoodleHostelLamp
-} from '../components/ui/CampusDoodles';
+import { Reveal } from '../components/Reveal';
+import { Carousel, Slide } from '../components/Carousel';
+import { Doodle } from '../components/Doodle';
+import { ListingImage } from '../components/ui/ListingImage';
+import { PriceTypeBadge } from '../components/ui/PriceTypeBadge';
+import { listingPhotoUrls } from '../utils/listingPresentation';
+const hasPhoto=(l:Listing)=>listingPhotoUrls(l).length>0;
+const discountOf=(l:Listing)=>l.originalPrice>l.price?Math.round(100*(1-l.price/l.originalPrice)):0;
+const inr=(n:number)=>'₹'+n.toLocaleString('en-IN');
 
-export const HomePage: React.FC = () => {
-  const navigate = useNavigate();
-  const { user, selectedCollege } = useAuth();
-  const { showToast } = useToast();
+const slides: Slide[] = [
+  { image: `${import.meta.env.BASE_URL}design/thinkpad.jpg`, eyebrow: 'Laptops', title: 'Engineering laptops, lightly used', text: 'Check each listing for battery and charger details.' },
+  { image: `${import.meta.env.BASE_URL}design/arduino.jpg`, eyebrow: 'Projects', title: 'Starter kits for lab sessions', text: 'Sensors, boards and wires from last semester, ready for the next one.' },
+  { image: `${import.meta.env.BASE_URL}design/labcoat.jpg`, eyebrow: 'Lab gear', title: 'Coats and goggles before the practical', text: 'Pick them up at the library lawns or the hostel gate.' }
+];
 
-  const [listings, setListings] = useState<Listing[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [heroQuery, setHeroQuery] = useState('');
-  const [isListening, setIsListening] = useState(false);
-  const [activeCategoryFilter, setActiveCategoryFilter] = useState('All');
-
+export function HomePage() {
+  const [listings,setListings]=useState<Listing[]>([]);
+  const [listingState, setListingState] = useState<'loading' | 'ready' | 'error'>('loading');
   useEffect(() => {
-    getListings().then((items) => {
-      setListings(items);
-      setLoading(false);
-    });
+    let current = true;
+    getListings().then(items => { if (current) { setListings(items); setListingState('ready'); } })
+      .catch(() => { if (current) setListingState('error'); });
+    return () => { current = false; };
   }, []);
+  const heroRef = useRef<HTMLElement>(null);
+  const { scrollYProgress } = useScroll({ target: heroRef, offset: ['start start', 'end start'] });
+  const circleY = useTransform(scrollYProgress, [0, 1], [0, 90]);
 
-  const handleSearchSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (heroQuery.trim()) {
-      navigate(`/search?q=${encodeURIComponent(heroQuery.trim())}`);
-    }
-  };
-
-  const handleChipClick = (queryText: string) => {
-    navigate(`/search?q=${encodeURIComponent(queryText)}`);
-  };
-
-  const toggleMic = () => {
-    if (!isListening) {
-      setIsListening(true);
-      showToast('Listening... Speak your campus request', 'info');
-      setTimeout(() => {
-        const spoken = 'Laptop under ₹25,000 for coding';
-        setHeroQuery(spoken);
-        setIsListening(false);
-        navigate(`/search?q=${encodeURIComponent(spoken)}`);
-      }, 1600);
-    } else {
-      setIsListening(false);
-    }
-  };
-
-  const categoryChips = [
-    { label: 'Books', query: 'Engineering books and syllabus notes', icon: <BookOpen className="w-4 h-4" /> },
-    { label: 'Laptops', query: 'Laptops for coding and projects', icon: <Laptop className="w-4 h-4" /> },
-    { label: 'Electronics', query: 'Calculators monitors and electronics', icon: <Zap className="w-4 h-4" /> },
-    { label: 'Cycles', query: 'Gear cycles for campus commute', icon: <Bike className="w-4 h-4" /> },
-    { label: 'Hostel', query: 'Mattress kettle and hostel essentials', icon: <HomeIcon className="w-4 h-4" /> },
-    { label: 'Lab gear', query: 'Lab coat mini drafter and kits', icon: <Compass className="w-4 h-4" /> }
-  ];
-
-  // Specific filtered sections
-  const justListed = listings.slice(0, 4);
-  const studentEssentials = listings.filter((l) =>
-    ['Hostel Essentials', 'Lab & Drafting'].includes(l.category)
-  ).slice(0, 4);
-  const recommendedDeals = [...listings]
-    .sort((a, b) => {
-      const discA = (a.originalPrice - a.price) / a.originalPrice;
-      const discB = (b.originalPrice - b.price) / b.originalPrice;
-      return discB - discA;
-    })
+  const available = listings.filter((l) => l.status === 'Available');
+  // Feature items that have local photos first, so the tiles always show a picture.
+  const featured = [...available]
+    .sort((a, b) => Number(hasPhoto(b)) - Number(hasPhoto(a)) || discountOf(b) - discountOf(a))
     .slice(0, 4);
+  const hero = available.find((l) => l.id === 'list_008' && hasPhoto(l)) ?? available.find(hasPhoto) ?? available[0];
 
   return (
-    <div className="space-y-16 pb-20">
-      {/* 1. HERO SECTION WITH YELLOW-TO-ORANGE GRADIENT */}
-      <section className="relative overflow-hidden pt-10 pb-16 px-4 sm:px-6 lg:px-8 bg-gradient-to-b from-[#FFF0C8] via-[#FFF8EC] to-[#FFF8EC]">
-        {/* Playful background campus doodles */}
-        <div className="absolute top-8 left-8 text-[#FFC72C]/35 pointer-events-none hidden lg:block">
-          <CampusDoodleBicycle className="w-24 h-24" />
-        </div>
-        <div className="absolute top-10 right-12 text-[#FF7A1A]/25 pointer-events-none hidden lg:block">
-          <CampusDoodleBook className="w-24 h-24" />
-        </div>
-        <div className="absolute bottom-8 right-24 text-[#E5383B]/20 pointer-events-none hidden lg:block">
-          <CampusDoodleChai className="w-18 h-18" />
-        </div>
+    <div className="overflow-hidden">
+      {/* HERO: layout follows the approved landing design */}
+      <section ref={heroRef} className="relative mx-auto max-w-7xl px-5 pb-24 pt-10 md:px-8">
+        <p className="text-center text-xs font-semibold uppercase tracking-[0.5em] text-orange">Pass it on, pay less</p>
 
-        <div className="max-w-4xl mx-auto text-center relative z-10 space-y-5">
-          {/* Active Campus Tag */}
-          <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white border border-[#EFE6D8] text-xs font-semibold text-[#1F1A17] shadow-xs">
-            <span className="w-2 h-2 rounded-full bg-[#10B981] animate-pulse" />
-            <span>Active Campus:</span>
-            <span className="text-[#FF7A1A] font-extrabold">
-              {selectedCollege?.name || user?.collegeName || 'RV College of Engineering'}
-            </span>
+        <div className="mt-10 grid items-center gap-12 lg:grid-cols-12">
+          <div className="lg:col-span-4">
+            <motion.h1 initial={{ opacity: 0, y: 24 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.8 }} className="font-display text-5xl leading-[1.08] md:text-6xl">
+              Gear from seniors, fresh for you.
+            </motion.h1>
+            <p className="mt-6 max-w-sm text-muted leading-relaxed">Textbooks, laptops, cycles and hostel gear from verified college students.</p>
+            <div className="mt-9 flex flex-wrap items-center gap-6">
+              <Link to="/categories" className="rounded-full bg-forest px-8 py-3.5 text-sm font-semibold uppercase tracking-[0.15em] text-white transition-colors hover:bg-forest-deep">
+                Explore now
+              </Link>
+              <Link to="/categories" className="inline-flex items-center gap-3 text-sm font-semibold uppercase tracking-[0.2em] text-orange">
+                Browse <span className="h-px w-12 bg-orange" /> <ArrowRight size={14} />
+              </Link>
+            </div>
+            <Link to="/search" className="mt-5 inline-flex items-center gap-2 text-sm font-semibold text-muted hover:text-orange"><Sparkles size={16}/> Ask Campus Buddy AI</Link>
           </div>
 
-          {/* Headline */}
-          <h1 className="text-4xl sm:text-6xl font-black tracking-tight text-[#1F1A17] leading-tight">
-            Skip scrolling. <span className="bg-gradient-to-r from-[#FF7A1A] to-[#E5383B] bg-clip-text text-transparent">Just ask.</span>
-          </h1>
-
-          <p className="text-base sm:text-lg text-[#6B625A] max-w-2xl mx-auto leading-relaxed">
-            Campus Buddy AI finds second-hand gear from verified seniors and hostel mates in plain words.
-          </p>
-
-          {/* Large Chat-Style Box with Campus Buddy Icon */}
-          <div className="max-w-3xl mx-auto pt-2">
-            <form
-              onSubmit={handleSearchSubmit}
-              className="relative p-1.5 rounded-3xl bg-gradient-to-r from-[#FFC72C] via-[#FF9E2C] to-[#FF7A1A] shadow-xl shadow-[#FFC72C]/25 ai-search-pill-container transition-all duration-200 focus-within:shadow-[0_0_0_4px_rgba(255,122,26,0.18),0_8px_24px_rgba(255,122,26,0.18)]"
-            >
-              <div className="relative bg-white rounded-[22px] flex items-center p-2 sm:p-2.5">
-                {/* Campus Buddy Mascot Icon */}
-                <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-[#FFC72C] to-[#FF7A1A] flex items-center justify-center text-white shrink-0 ml-1 shadow-sm">
-                  <Sparkles className="w-6 h-6 animate-pulse" />
-                </div>
-
-                {/* Input Field */}
-                <input
-                  type="text"
-                  value={heroQuery}
-                  onChange={(e) => setHeroQuery(e.target.value)}
-                  placeholder="Describe what you're looking for..."
-                  className="flex-1 px-4 py-3 text-sm sm:text-base font-medium text-[#1F1A17] placeholder-[#A4998E] bg-transparent border-0 shadow-none outline-none focus:outline-none focus:ring-0 focus-visible:outline-none ai-search-inner-input"
-                />
-
-                {/* Actions: Mic & Ask Button */}
-                <div className="flex items-center gap-2 shrink-0 pr-1">
-                  <button
-                    type="button"
-                    onClick={toggleMic}
-                    aria-label={isListening ? 'Stop listening' : 'Speak query'}
-                    className={`p-2.5 rounded-xl transition-all cursor-pointer ${
-                      isListening
-                        ? 'bg-[#E5383B] text-white animate-pulse shadow-md'
-                        : 'bg-[#FFF8EC] text-[#6B625A] hover:text-[#FF7A1A] hover:bg-[#FFEECB] border border-[#E8DFD3]'
-                    }`}
-                    title="Tap to speak"
-                  >
-                    {isListening ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
-                  </button>
-
-                  <Button
-                    type="submit"
-                    variant="primary"
-                    size="md"
-                    className="px-6 rounded-xl font-bold shadow-md shadow-[#FF7A1A]/25"
-                  >
-                    <span>Ask</span>
-                  </Button>
+          <div className="relative lg:col-span-5">
+            <Doodle variant="ring" className="-left-6 -top-6 h-40 w-40" />
+            <motion.div style={{ y: circleY }} className="relative mx-auto aspect-square w-[min(440px,88vw)]">
+              <div className="absolute inset-0 rounded-full bg-paper p-3.5 shadow-[0_30px_60px_-30px_rgba(34,32,28,0.45)]">
+                <div className="h-full w-full overflow-hidden rounded-full">
+                  <motion.div initial={{ scale: 1.15 }} animate={{ scale: 1 }} transition={{ duration: 1.8, ease: [0.22, 1, 0.36, 1] }} className="h-full w-full">
+                    {hero ? <ListingImage listing={hero} className="h-full w-full object-cover" /> : <img src={`${import.meta.env.BASE_URL}design/macbook.jpg`} alt="Campus laptop" className="h-full w-full object-cover" />}
+                  </motion.div>
                 </div>
               </div>
-            </form>
+              <div className="absolute -inset-5">
+                <svg viewBox="0 0 200 200" className="h-full w-full animate-spin-slow">
+                  <defs>
+                    <path id="badgeRing" d="M100,100 m-94,0 a94,94 0 1,1 188,0 a94,94 0 1,1 -188,0" />
+                  </defs>
+                  <text className="fill-forest text-[10px] font-semibold uppercase tracking-[0.22em]">
+                    <textPath href="#badgeRing">Verified students · Campus only · Verified students · Campus only ·</textPath>
+                  </text>
+                </svg>
+              </div>
+            </motion.div>
+          </div>
 
-            {/* Clickable Example Chips */}
-            <div className="mt-4 flex items-center justify-center gap-2 flex-wrap text-xs">
-              <span className="text-[11px] font-bold text-[#8C827A] mr-1">
-                Try asking:
-              </span>
-              {[
-                'Laptop under ₹25,000 for coding',
-                'Engineering Mechanics textbook',
-                'Single bed mattress',
-                'Cycle under ₹3,000'
-              ].map((chip) => (
-                <button
-                  key={chip}
-                  type="button"
-                  onClick={() => handleChipClick(chip)}
-                  className="px-3.5 py-1.5 rounded-full bg-white hover:bg-[#FFF3C4] text-[#1F1A17] border border-[#EFE6D8] hover:border-[#FFC72C] text-xs font-semibold shadow-2xs hover:shadow-xs transition-all cursor-pointer"
-                >
-                  {chip}
-                </button>
-              ))}
-            </div>
+          <div className="min-w-0 lg:col-span-3 lg:translate-x-4 xl:translate-x-8">
+            <CampusPulse listings={available} state={listingState} />
           </div>
         </div>
       </section>
 
-      {/* 3. CATEGORY CHIPS BAR */}
-      <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="bg-white rounded-3xl p-5 sm:p-6 border-2 border-[#EFE6D8] shadow-sm flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
-          <div className="shrink-0">
-            <h2 className="text-sm font-bold uppercase tracking-wider text-[#1F1A17]">
-              Explore by Category
-            </h2>
-            <p className="text-xs text-[#6B625A]">Direct student handovers across campus</p>
-          </div>
+      {/* FEATURED: four circular product tiles, as in the landing design */}
+      <section className="mx-auto max-w-7xl px-5 pb-28 md:px-8">
+        <div className="grid grid-cols-2 gap-10 md:grid-cols-4">
+          {featured.map((l, i) => (
+            <Reveal key={l.id} delay={i * 0.08} className="text-center">
+              <Link to={`/listing/${l.id}`} className="group block">
+                <div className="mx-auto aspect-square w-[min(210px,100%)] rounded-full bg-paper p-2.5 shadow-[0_20px_40px_-26px_rgba(34,32,28,0.4)] transition-transform duration-500 group-hover:-translate-y-2">
+                  <div className="h-full w-full overflow-hidden rounded-full bg-cream">
+                    <ListingImage listing={l} className="h-full w-full object-cover transition-transform duration-[900ms] group-hover:scale-110" />
+                  </div>
+                </div>
+                <p className="mx-auto mt-6 max-w-[220px] font-display text-lg leading-snug line-clamp-2">{l.title}</p>
+                <p className="mt-2 flex items-center justify-center gap-2 text-sm">
+                  <span className="font-bold text-forest">{inr(l.price)}</span>
+                  {discountOf(l) > 0 && <span className="rounded bg-mintchip px-1.5 py-0.5 text-[11px] font-semibold text-forest">{discountOf(l)}% OFF</span>}
+                </p>
+                <div className="mt-2 flex justify-center"><PriceTypeBadge listing={l}/></div>
+              </Link>
+            </Reveal>
+          ))}
+        </div>
+      </section>
 
-          <div className="flex items-center gap-2.5 overflow-x-auto pb-1 max-w-full no-scrollbar">
-            {categoryChips.map((c) => (
-              <button
-                key={c.label}
-                onClick={() => navigate(`/search?q=${encodeURIComponent(c.label)}`)}
-                className="flex items-center gap-2 px-4 py-2.5 rounded-full bg-[#FFF8EC] hover:bg-[#FFEECB] text-[#1F1A17] border border-[#EFE6D8] hover:border-[#FFC72C] text-xs font-bold transition-all cursor-pointer whitespace-nowrap shadow-2xs hover:shadow-xs active:scale-95"
-              >
-                <span className="text-[#FF7A1A]">{c.icon}</span>
-                <span>{c.label}</span>
-              </button>
+      {/* HOW IT WORKS: green wave band with white cards, as in the landing design */}
+      <section className="relative bg-forest-deep pb-24 pt-44 text-cream">
+        <svg aria-hidden viewBox="0 0 1440 140" preserveAspectRatio="none" className="absolute inset-x-0 -top-px h-32 w-full text-forest-deep">
+          <path d="M0,140 C360,0 1080,0 1440,140 L1440,140 L0,140 Z" fill="currentColor" />
+        </svg>
+        <div className="relative mx-auto max-w-7xl px-5 md:px-8">
+          <Reveal>
+            <h2 className="text-center font-display text-4xl md:text-5xl">How a trade works</h2>
+          </Reveal>
+          <div className="mt-14 grid gap-5 md:grid-cols-3">
+            {[
+              { n: '1', t: 'Find it', d: 'Search or browse. Browse listings from verified college students.', Icon: ShoppingBag },
+              { n: '2', t: 'Chat with the seller', d: 'Discuss the item and agree on a price and pickup. Payment is arranged directly between you.', Icon: MessageSquare },
+              { n: '3', t: 'Pick it up', d: 'Meet at the agreed campus pickup spot and confirm the trade with the existing PIN flow.', Icon: MapPin }
+            ].map((s, i) => (
+              <Reveal key={s.n} delay={i * 0.1}>
+                <div className="h-full rounded-3xl bg-paper p-8 text-ink">
+                  <div className="flex items-center justify-between">
+                    <span className="grid h-11 w-11 place-items-center rounded-full bg-mintchip font-display text-lg font-semibold text-forest">{s.n}</span>
+                    <s.Icon size={20} className="text-forest" />
+                  </div>
+                  <h3 className="mt-8 font-display text-2xl">{s.t}</h3>
+                  <p className="mt-3 leading-relaxed text-muted">{s.d}</p>
+                </div>
+              </Reveal>
             ))}
           </div>
         </div>
       </section>
 
-      {/* 4. SECTIONS: JUST LISTED, STUDENT ESSENTIALS, RECOMMENDED DEALS */}
-      <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-12">
-        {loading ? (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
-            <Skeleton variant="card" count={4} />
-          </div>
-        ) : listings.length === 0 ? (
-          <div className="bg-white rounded-3xl p-8 sm:p-12 border-2 border-dashed border-[#EFE6D8] text-center max-w-xl mx-auto space-y-4">
-            <div className="w-16 h-16 rounded-3xl bg-gradient-to-br from-[#FFF3C4] to-[#FFE2BF] flex items-center justify-center text-[#FF7A1A] mx-auto shadow-xs">
-              <PackageOpen className="w-8 h-8" />
-            </div>
-            <h3 className="text-xl sm:text-2xl font-black text-[#1F1A17]">
-              No listings yet. Be the first to sell something!
-            </h3>
-            <p className="text-xs sm:text-sm text-[#6B625A] max-w-sm mx-auto leading-relaxed">
-              Have unused textbooks, a lab coat, electronics, or a cycle? List it on Campus Mart in under 2 minutes for direct student handover.
-            </p>
-            <div className="pt-2">
-              <Link to="/sell">
-                <Button variant="primary" size="md" icon={<Plus className="w-4 h-4" />}>
-                  Post a Listing
-                </Button>
+      {/* RELATED IMAGES AND TEXT, rotating */}
+      <section className="mx-auto max-w-7xl px-5 py-28 md:px-8">
+        <div className="grid items-center gap-14 lg:grid-cols-[1fr_1.3fr]">
+          <Reveal>
+            <p className="text-xs font-semibold uppercase tracking-[0.3em] text-orange">Around campus</p>
+            <h2 className="mt-4 font-display text-4xl md:text-5xl">Explore student essentials</h2>
+            <p className="mt-5 max-w-md leading-relaxed text-muted">Explore categories and find useful gear for the semester.</p>
+            <Link to="/categories" className="mt-8 inline-flex items-center gap-2 text-sm font-semibold text-forest hover:underline">
+              Browse all listings <ArrowRight size={15} />
+            </Link>
+          </Reveal>
+          <Reveal delay={0.1}>
+            <Carousel slides={slides} />
+          </Reveal>
+        </div>
+      </section>
+
+      <StudentReviews />
+
+      {/* SELL CALL TO ACTION */}
+      <section className="mx-auto max-w-7xl px-5 pb-28 md:px-8">
+        <Reveal>
+          <div className="relative grid items-center gap-10 overflow-hidden rounded-3xl bg-tan/70 p-10 md:grid-cols-2 md:p-14">
+            <Doodle variant="sun" className="right-12 top-8 h-20 w-20 text-orange/40" />
+            <div className="relative">
+              <h2 className="font-display text-4xl md:text-5xl">Have something gathering dust?</h2>
+              <p className="mt-4 max-w-md leading-relaxed text-muted">List it in a few minutes. Give useful gear a second life.</p>
+              <Link to="/sell" className="mt-8 inline-flex items-center gap-2 rounded-full bg-forest px-7 py-3.5 font-semibold text-white transition-colors hover:bg-forest-deep">
+                List an item <ArrowRight size={16} />
               </Link>
             </div>
-          </div>
-        ) : (
-          <>
-            {/* Section A: Just Listed on Your Campus */}
-            {justListed.length > 0 && (
-              <div className="space-y-6">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <div className="inline-flex items-center gap-1.5 text-xs font-bold text-[#FF7A1A] uppercase tracking-wider mb-1">
-                      <Clock className="w-3.5 h-3.5" />
-                      <span>Fresh Campus Inventory</span>
-                    </div>
-                    <h2 className="text-2xl sm:text-3xl font-black text-[#1F1A17] tracking-tight">
-                      Just listed on your campus
-                    </h2>
-                  </div>
-                  <Link to="/categories">
-                    <Button variant="outline" size="sm" icon={<ArrowRight className="w-3.5 h-3.5" />}>
-                      View All
-                    </Button>
-                  </Link>
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
-                  {justListed.map((item) => (
-                    <ProductCard key={item.id} listing={item} />
-                  ))}
-                </div>
+            <div className="relative flex justify-center">
+              <Bike size={64} className="absolute -top-6 left-6 text-forest/30" aria-hidden />
+              <div className="h-64 w-full max-w-sm overflow-hidden rounded-3xl">
+                <img src={`${import.meta.env.BASE_URL}design/labcoat.jpg`} alt="" className="h-full w-full object-cover" />
               </div>
-            )}
-
-            {/* Section B: Student Essentials */}
-            {studentEssentials.length > 0 && (
-              <div className="space-y-6">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <div className="inline-flex items-center gap-1.5 text-xs font-bold text-[#8C6500] uppercase tracking-wider mb-1">
-                      <Sparkles className="w-3.5 h-3.5 text-[#FF7A1A]" />
-                      <span>Hostel & Academic Must-Haves</span>
-                    </div>
-                    <h2 className="text-2xl sm:text-3xl font-black text-[#1F1A17] tracking-tight">
-                      Student essentials
-                    </h2>
-                  </div>
-                  <Link to="/categories?category=Hostel+Essentials">
-                    <Button variant="outline" size="sm" icon={<ArrowRight className="w-3.5 h-3.5" />}>
-                      See Essentials
-                    </Button>
-                  </Link>
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
-                  {studentEssentials.map((item) => (
-                    <ProductCard key={item.id} listing={item} />
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {/* Section C: Recommended Deals */}
-            {recommendedDeals.length > 0 && (
-              <div className="space-y-6">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <div className="inline-flex items-center gap-1.5 text-xs font-bold text-[#E5383B] uppercase tracking-wider mb-1">
-                      <Flame className="w-3.5 h-3.5" />
-                      <span>High Discount Value</span>
-                    </div>
-                    <h2 className="text-2xl sm:text-3xl font-black text-[#1F1A17] tracking-tight">
-                      Recommended deals
-                    </h2>
-                  </div>
-                  <Link to="/categories?sort=discount">
-                    <Button variant="outline" size="sm" icon={<ArrowRight className="w-3.5 h-3.5" />}>
-                      Top Discounts
-                    </Button>
-                  </Link>
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
-                  {recommendedDeals.map((item) => (
-                    <ProductCard key={item.id} listing={item} />
-                  ))}
-                </div>
-              </div>
-            )}
-          </>
-        )}
-      </section>
-
-      {/* 5. NORMAL WAY VS CAMPUS MART WAY COMPARISON */}
-      <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="bg-white rounded-3xl p-8 sm:p-12 border-2 border-[#EFE6D8] shadow-sm space-y-8">
-          <div className="text-center max-w-2xl mx-auto space-y-2">
-            <span className="text-xs font-bold uppercase tracking-wider text-[#FF7A1A]">
-              Why College Students Love Us
-            </span>
-            <h2 className="text-2xl sm:text-4xl font-black text-[#1F1A17] tracking-tight">
-              The Normal Way vs The Campus Mart Way
-            </h2>
-            <p className="text-xs sm:text-sm text-[#6B625A]">
-              Why waste hours scrolling random listings when you can ask once and trade securely inside campus gates?
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            {/* The Normal Way (Frustrating) */}
-            <div className="bg-[#FFFBF5] rounded-3xl p-6 sm:p-8 border-2 border-[#F0E4D5] space-y-5">
-              <div className="flex items-center justify-between">
-                <h3 className="text-lg font-black text-[#6B625A] flex items-center gap-2">
-                  <span>The Normal Way</span>
-                </h3>
-                <span className="text-xs font-bold text-[#9B1C1C] bg-[#FDE8E8] px-2.5 py-1 rounded-full border border-[#F8B4B4]">
-                  Tiring & Risky
-                </span>
-              </div>
-
-              <ul className="space-y-3.5 text-xs sm:text-sm text-[#6B625A]">
-                <li className="flex items-start gap-3">
-                  <div className="w-5 h-5 rounded-full bg-[#FDE8E8] text-[#E02424] flex items-center justify-center shrink-0 mt-0.5">
-                    <X className="w-3.5 h-3.5" />
-                  </div>
-                  <span><strong>15+ open tabs & infinite scrolling:</strong> Sifting through random spam, out-of-stock items, and irrelevant cities.</span>
-                </li>
-                <li className="flex items-start gap-3">
-                  <div className="w-5 h-5 rounded-full bg-[#FDE8E8] text-[#E02424] flex items-center justify-center shrink-0 mt-0.5">
-                    <X className="w-3.5 h-3.5" />
-                  </div>
-                  <span><strong>Unknown strangers & outside sellers:</strong> Meeting off-campus in sketchy locations with zero student verification.</span>
-                </li>
-                <li className="flex items-start gap-3">
-                  <div className="w-5 h-5 rounded-full bg-[#FDE8E8] text-[#E02424] flex items-center justify-center shrink-0 mt-0.5">
-                    <X className="w-3.5 h-3.5" />
-                  </div>
-                  <span><strong>Courier charges & online UPI scams:</strong> Sellers demanding advance payments before shipping broken gear.</span>
-                </li>
-              </ul>
-            </div>
-
-            {/* The Campus Mart Way (Delightful) */}
-            <div className="bg-gradient-to-br from-[#FFF8EC] to-[#FFF0D4] rounded-3xl p-6 sm:p-8 border-2 border-[#FFC72C] shadow-md shadow-[#FFC72C]/15 space-y-5">
-              <div className="flex items-center justify-between">
-                <h3 className="text-lg font-black text-[#1F1A17] flex items-center gap-2">
-                  <Sparkles className="w-5 h-5 text-[#FF7A1A]" />
-                  <span>The Campus Mart Way</span>
-                </h3>
-                <span className="text-xs font-bold text-[#03543F] bg-[#DEF7EC] px-2.5 py-1 rounded-full border border-[#84E1BC]">
-                  Fast & Safe
-                </span>
-              </div>
-
-              <ul className="space-y-3.5 text-xs sm:text-sm text-[#1F1A17]">
-                <li className="flex items-start gap-3">
-                  <div className="w-5 h-5 rounded-full bg-[#DEF7EC] text-[#0E9F6E] flex items-center justify-center shrink-0 mt-0.5">
-                    <Check className="w-3.5 h-3.5 stroke-[3]" />
-                  </div>
-                  <span><strong>Ask once in your own words:</strong> Campus Buddy AI parses budget, RAM, and course requirements instantly.</span>
-                </li>
-                <li className="flex items-start gap-3">
-                  <div className="w-5 h-5 rounded-full bg-[#DEF7EC] text-[#0E9F6E] flex items-center justify-center shrink-0 mt-0.5">
-                    <Check className="w-3.5 h-3.5 stroke-[3]" />
-                  </div>
-                  <span><strong>100% verified campus peers:</strong> Only students with confirmed institutional @college.edu.in emails can trade.</span>
-                </li>
-                <li className="flex items-start gap-3">
-                  <div className="w-5 h-5 rounded-full bg-[#DEF7EC] text-[#0E9F6E] flex items-center justify-center shrink-0 mt-0.5">
-                    <Check className="w-3.5 h-3.5 stroke-[3]" />
-                  </div>
-                  <span><strong>PIN-secured daylight handovers:</strong> Inspect cycle gears or calculator screens at your canteen before releasing PIN.</span>
-                </li>
-              </ul>
             </div>
           </div>
-        </div>
-      </section>
-
-      {/* 6. "HOW IT WORKS" ROW WITH 4 STEPS */}
-      <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="bg-[#FFFDF9] rounded-3xl p-8 sm:p-12 border-2 border-[#EFE6D8] space-y-8">
-          <div className="text-center max-w-2xl mx-auto space-y-1.5">
-            <span className="text-xs font-bold uppercase tracking-wider text-[#FF7A1A]">
-              Simple 4-Step Journey
-            </span>
-            <h2 className="text-2xl sm:text-3xl font-black text-[#1F1A17] tracking-tight">
-              How Campus Mart Works
-            </h2>
-            <p className="text-xs sm:text-sm text-[#6B625A]">
-              From searching to handover in under 24 hours inside your college
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
-            {/* Step 1 */}
-            <div className="p-6 rounded-3xl bg-white border-2 border-[#EFE6D8] space-y-3 relative hover:border-[#FFC72C] transition-all">
-              <div className="w-10 h-10 rounded-2xl bg-[#FFF3C4] border border-[#FFD966] text-[#8C6500] font-black text-base flex items-center justify-center">
-                1
-              </div>
-              <h3 className="font-bold text-base text-[#1F1A17]">Verify College</h3>
-              <p className="text-xs text-[#6B625A] leading-relaxed">
-                Sign in with your institutional .edu.in email to unlock listings exclusive to your campus network.
-              </p>
-            </div>
-
-            {/* Step 2 */}
-            <div className="p-6 rounded-3xl bg-white border-2 border-[#EFE6D8] space-y-3 relative hover:border-[#FFC72C] transition-all">
-              <div className="w-10 h-10 rounded-2xl bg-[#FFE2BF] border border-[#FFBA88] text-[#FF7A1A] font-black text-base flex items-center justify-center">
-                2
-              </div>
-              <h3 className="font-bold text-base text-[#1F1A17]">Ask or Browse</h3>
-              <p className="text-xs text-[#6B625A] leading-relaxed">
-                Describe what you need to Campus Buddy AI or filter by textbook, cycles, laptops, and hostel items.
-              </p>
-            </div>
-
-            {/* Step 3 */}
-            <div className="p-6 rounded-3xl bg-white border-2 border-[#EFE6D8] space-y-3 relative hover:border-[#FFC72C] transition-all">
-              <div className="w-10 h-10 rounded-2xl bg-[#FDE8E8] border border-[#F8B4B4] text-[#E5383B] font-black text-base flex items-center justify-center">
-                3
-              </div>
-              <h3 className="font-bold text-base text-[#1F1A17]">Chat & Meet</h3>
-              <p className="text-xs text-[#6B625A] leading-relaxed">
-                Chat in-app to agree on price and schedule an in-person meetup at your canteen or hostel gate.
-              </p>
-            </div>
-
-            {/* Step 4 */}
-            <div className="p-6 rounded-3xl bg-white border-2 border-[#EFE6D8] space-y-3 relative hover:border-[#84E1BC] transition-all">
-              <div className="w-10 h-10 rounded-2xl bg-[#DEF7EC] border border-[#84E1BC] text-[#0E9F6E] font-black text-base flex items-center justify-center">
-                4
-              </div>
-              <h3 className="font-bold text-base text-[#1F1A17]">Confirm with PIN</h3>
-              <p className="text-xs text-[#6B625A] leading-relaxed">
-                Inspect item condition in daylight. Share your 4-digit security PIN to complete the trade safely.
-              </p>
-            </div>
-          </div>
-        </div>
+        </Reveal>
       </section>
     </div>
   );
-};
+}
+
+
+// Small, editorial-style informational banner; one tile at a time.
+function CampusPulse({ listings, state }: { listings: Listing[]; state: 'loading' | 'ready' | 'error' }) {
+  const [active, setActive] = useState(0);
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const [reducedMotion, setReducedMotion] = useState(false);
+  useEffect(() => {
+    const media = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const sync = () => setReducedMotion(media.matches);
+    sync(); media.addEventListener('change', sync);
+    return () => media.removeEventListener('change', sync);
+  }, []);
+  const counts = new Map<string, number>();
+  listings.forEach(l => counts.set(l.category, (counts.get(l.category) ?? 0) + 1));
+  const budget = listings.filter(l => Number.isFinite(l.price) && l.price < 500 && l.price >= 0).sort((a,b) => a.price-b.price);
+  const latest = [...listings].filter(l => Number.isFinite(Date.parse(l.postedAt))).sort((a,b) => Date.parse(b.postedAt)-Date.parse(a.postedAt))[0];
+  const banners: { id: string; title: string; detail: string; to: string; paper: string; tint: string; art: string }[] = [];
+  if (budget.length) banners.push({ id: 'budget', title: 'Budget Finds', detail: `${budget.length} items under ₹500`, to: `/listing/${budget[0].id}`, paper: '#fffaf3', tint: '#f3dfb6', art: 'coins' });
+  if (latest) banners.push({ id: 'new', title: 'New Arrivals', detail: 'Fresh listings on campus', to: `/listing/${latest.id}`, paper: '#fff9f5', tint: '#efd8c5', art: 'box' });
+  const arts: Record<string, string> = {'Textbooks':'books','Electronics':'laptop','Cycles & Commute':'cycle','Hostel Essentials':'pillow','Lab & Drafting':'flask','Audio & Gadgets':'headphones','Fashion & Sports':'bag'};
+  [...counts.entries()].sort((a,b)=>b[1]-a[1]).forEach(([category,count]) => banners.push({id:category,title:category,detail:`${count} available ${count===1?'item':'items'}`,to:`/categories?category=${encodeURIComponent(category)}`,paper:'#fafbf7',tint:category==='Textbooks'?'#dce7ef':'#dfe6d2',art:arts[category] ?? 'bag'}));
+  if (state === 'ready') banners.push({ id:'reuse', title:'Go Green', detail:'Give preloved items a second life', to:'/sell', paper:'#fafbf4', tint:'#dce7c7', art:'leaf' });
+  if (!banners.length) banners.push({ id:'empty', title:'Campus Finds', detail:state==='loading'?'Checking available items…':'Explore the marketplace', to:'/categories', paper:'#fffaf3', tint:'#ecdcc5', art:'bag' });
+  const total = banners.length;
+  const banner = banners[active % total];
+  useEffect(() => {
+    if (total < 2 || reducedMotion || hovered || focused) return;
+    const timer = window.setInterval(() => setActive(i => (i+1) % total), 5500);
+    return () => window.clearInterval(timer);
+  }, [total, reducedMotion, hovered, focused]);
+  return <Link to={banner.to} className="group mx-auto block w-full max-w-[230px] rounded-[15px] focus-visible:outline focus-visible:outline-2 focus-visible:outline-orange lg:ml-auto lg:mr-0" onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}>
+    <div className="relative isolate overflow-hidden rounded-[15px] border border-[#e8e3d9] shadow-[0_2px_5px_rgba(54,42,26,.12),inset_0_0_0_2px_rgba(255,255,255,.65)]" style={{ backgroundColor: banner.paper }}>
+      <motion.div key={banner.id} initial={reducedMotion ? false : {opacity:0}} animate={{opacity:1}} transition={{duration:reducedMotion?0:.35}} className="relative flex h-[108px] w-full items-center px-4 py-3">
+        <svg viewBox="0 0 110 108" preserveAspectRatio="none" aria-hidden="true" className="absolute inset-y-0 right-0 h-full w-[44%]"><path d="M83 0 H110 V108 H0 Q27 86 49 80 Q72 72 68 45 Q64 17 83 0Z" fill={banner.tint}/></svg>
+        <div className="relative z-10 w-[66%] pr-1">
+          <h3 className="font-display text-[18px] font-bold leading-[1.08] tracking-[-.025em] text-[#211f1a]">{banner.title}</h3>
+          <p className="mt-2 text-[11px] leading-[1.3] text-[#413d36]">{banner.detail}</p>
+        </div>
+        <div className="relative z-10 flex w-[34%] justify-center" aria-hidden="true"><BannerArt kind={banner.art}/></div>
+      </motion.div>
+    </div>
+  </Link>;
+}
+
+
+// Small hand-drawn, filled illustrations, rather than interface icons.
+function BannerArt({kind}:{kind:string}) {
+  return <svg viewBox="0 0 96 96" className="h-[76px] w-[76px] shrink-0" fill="none" stroke="#34362e" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+    {kind==='coins' ? <><path d="M49 24v37c0 13 35 13 35 0V24" fill="#d9a747"/><ellipse cx="66.5" cy="24" rx="17.5" ry="8" fill="#ffe09a"/><path d="M49 37c0 11 35 11 35 0M49 49c0 11 35 11 35 0"/><path d="M12 49v22c0 13 36 13 36 0V49" fill="#d9a747"/><ellipse cx="30" cy="49" rx="18" ry="8" fill="#ffe09a"/><path d="M12 60c0 11 36 11 36 0"/></> :
+    kind==='box' ? <><path d="m18 40 30-13 32 13v35L48 86 18 73Z" fill="#caa36d"/><path d="m48 53 32-13v35L48 86Z" fill="#b58b56"/><path d="m18 40 30 13-13 15L5 52Zm30 13 32-13 11 14-31 14Z" fill="#efd0a0"/><path d="m18 40-8-15 31-10 7 12 32 13 8-15-32-10-8 12" fill="#e5bc82"/><path d="M48 53v33M48 7v7M23 6l5 8M72 7l-5 8" stroke="#a97b35"/></> :
+    kind==='books' ? <><path d="m12 57 51-12 21 12v19L32 88 12 75Z" fill="#7794a7"/><path d="m17 61 15 9 47-11v13L32 83 17 74Z" fill="#fff3d8"/><path d="m13 36 48-12 22 12v18L32 67 13 55Z" fill="#9db4c2"/><path d="m18 40 14 9 46-11v12L32 62 18 54Z" fill="#fff3d8"/><path d="m20 18 45-10 16 10-45 13Z" fill="#c8d6df"/><path d="m20 18 16 13 45-13v15L36 45 20 32Z" fill="#7391a4"/><path d="m25 23 11 9 40-11v9L36 40 25 31Z" fill="#fff3d8"/></> :
+    kind==='leaf' ? <><path d="M77 12C37 11 13 32 24 60c22 28 61 1 53-48Z" fill="#a5bf70"/><path d="M15 85c13-28 33-46 49-59M39 53l-2-19M44 47l19 3" stroke="#46633c" strokeWidth="3"/></> :
+    kind==='laptop' ? <><path d="m24 17 60-3-9 51-60 3Z" fill="#515951"/><path d="m29 22 49-3-7 40-49 3Z" fill="#aebcc3"/><path d="m15 68 60-3 15 13-63 7-21-9Z" fill="#d0d2ca"/><path d="m37 73 22-2 5 4-23 3Z" fill="#9ca6a1"/></> :
+    kind==='pillow' ? <><path d="M14 25Q47 34 82 23L78 39Q86 52 79 67L84 80Q48 71 12 80L17 63Q10 50 17 39Z" fill="#e3e8d7"/><path d="M22 37Q47 42 74 34M22 66Q48 61 73 69" stroke="#8c9b80"/></> :
+    kind==='flask' ? <><path d="M35 12h26v10h-7v24l24 34q3 7-6 7H24q-9 0-6-7l24-34V22h-7Z" fill="#e8eff2"/><path d="m31 61 35 0 11 19q2 4-5 4H24q-6 0-4-4Z" fill="#a5b9d7"/><path d="M43 68h3M55 75h3"/></> :
+    kind==='cycle' ? <><circle cx="23" cy="68" r="18" fill="#e2e5dc"/><circle cx="75" cy="68" r="18" fill="#e2e5dc"/><path d="m23 68 15-34 16 34H23l35-29 17 29-12-48h12M31 34h15" strokeWidth="3"/></> :
+    kind==='headphones' ? <><path d="M18 53V43a30 30 0 0 1 60 0v10" strokeWidth="8" stroke="#798b9b"/><rect x="13" y="47" width="19" height="32" rx="8" fill="#b6c6d5"/><rect x="64" y="47" width="19" height="32" rx="8" fill="#b6c6d5"/></> :
+    <><path d="M36 25V18q0-12 12-12t12 12v7" strokeWidth="4"/><rect x="18" y="20" width="60" height="67" rx="19" fill="#a9becb"/><path d="M63 23q15 17 12 55" stroke="#728b9b" strokeWidth="5"/><rect x="27" y="53" width="39" height="25" rx="8" fill="#d5e0e5"/><path d="M33 59h26"/></>}
+  </svg>;
+}
+
+
+const reviews = [
+  { name: 'Ananya R.', campus: 'BMSCE, 3rd year', text: 'Sold my old engineering drawing kit in one evening. Meeting the buyer on campus made pickup easy.', rating: 5 },
+  { name: 'Karthik S.', campus: 'RVCE, 1st year', text: 'Got a second-hand cycle for less than half the shop price. Knowing the seller was a senior from my college made it feel safer.', rating: 5 },
+  { name: 'Meghana P.', campus: 'PES, 2nd year', text: 'I cleared my hostel room before going home and made enough for next semester’s books.', rating: 4 },
+  { name: 'Rohit D.', campus: 'MSRIT, 4th year', text: 'Every listing says exactly where on campus to meet. I could chat with the seller and arrange pickup easily.', rating: 5 },
+  { name: 'Sneha K.', campus: 'UVCE, 2nd year', text: 'Found a lab coat and a scientific calculator before the practicals. Arranged the exchange directly with the seller.', rating: 5 },
+];
+
+function StudentReviews() {
+  const [active, setActive] = useState(3);
+  const [paused, setPaused] = useState(false);
+  const [focused, setFocused] = useState(false);
+  useEffect(() => {
+    if (paused || focused || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const timer = window.setInterval(() => setActive(i => (i + 1) % reviews.length), 5500);
+    return () => window.clearInterval(timer);
+  }, [paused, focused]);
+  return <section id="reviews" aria-label="Sample student reviews" className="overflow-hidden bg-[#F5E8D3] px-5 py-20 text-center md:py-24" onMouseEnter={() => setPaused(true)} onMouseLeave={() => setPaused(false)} onFocusCapture={() => setFocused(true)} onBlurCapture={e => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setFocused(false); }}>
+    <h2 className="font-display text-4xl md:text-5xl">What students say</h2>
+    <div className="relative mx-auto mt-12 h-[300px] max-w-6xl sm:h-[330px]">
+      {reviews.map((review,i) => {
+        const offset = (i - active + reviews.length + 2) % reviews.length - 2;
+        return <button type="button" key={review.name} onClick={() => setActive(i)} aria-label={`Show sample review by ${review.name}`} aria-hidden={offset !== 0 ? true : undefined} tabIndex={offset === 0 ? 0 : -1} className={`absolute left-1/2 top-1/2 flex h-[268px] w-[min(86vw,340px)] flex-col rounded-3xl border bg-paper p-6 text-left shadow-xl transition-all duration-500 motion-reduce:transition-none sm:h-[282px] sm:p-7 ${offset === 0 ? 'border-[#B96B37] opacity-100' : 'pointer-events-none hidden border-line md:flex md:pointer-events-auto'}`} style={{ transform: `translate(calc(-50% + ${offset * 185}px), calc(-50% + ${Math.abs(offset) * 12}px)) rotate(${offset * 7}deg) scale(${1 - Math.abs(offset) * 0.06})`, zIndex: 10 - Math.abs(offset), opacity: offset === 0 ? 1 : Math.abs(offset) === 1 ? 0.95 : 0.55 }}>
+          <div className="flex gap-1 text-[#DCA319]" aria-label={`${review.rating} out of 5 stars`}>{Array.from({length:5},(_,k) => <Star key={k} size={17} fill={k < review.rating ? 'currentColor' : 'none'} className={k < review.rating ? '' : 'text-line'}/>)}</div>
+          <blockquote className="mt-4 flex-1 font-display text-lg leading-relaxed">“{review.text}”</blockquote>
+          <div className="mt-4 flex items-center gap-3 border-t border-line pt-4"><span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-forest-deep font-semibold text-cream">{review.name[0]}</span><span className="text-sm"><span className="block font-semibold">{review.name}</span><span className="text-xs text-muted">{review.campus}</span></span></div>
+        </button>;
+      })}
+    </div>
+    <div className="mt-3 flex justify-center gap-2">{reviews.map((r,i) => <button type="button" key={r.name} aria-label={`Review ${i+1}`} aria-pressed={i===active} onClick={() => setActive(i)} className={`h-3 rounded-full transition-all ${i===active ? 'w-8 bg-orange' : 'w-3 bg-[#C9B9A0]'}`} />)}</div>
+    <p className="mt-6 text-xs text-muted">Sample reviews for the prototype.</p>
+  </section>;
+}

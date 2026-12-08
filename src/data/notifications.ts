@@ -31,7 +31,7 @@ export const mockNotifications: NotificationItem[] = [
   {
     id: 'notif_04',
     title: 'College ID Verified',
-    message: 'Your institutional email student@rvce.edu.in has been verified. Welcome to RVCE Campus Mart!',
+    message: 'Your institutional email student@rvce.edu.in has been verified. Welcome to RVCE UniOLX!',
     type: 'verification',
     read: true,
     timestamp: '2 days ago',

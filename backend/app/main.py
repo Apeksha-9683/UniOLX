@@ -1,4 +1,7 @@
 import hashlib
+import logging
+import time
+import psycopg
 import hmac
 import json
 import secrets
@@ -8,6 +11,9 @@ from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException, Query, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from starlette.requests import Request
+from backend.app.live_chat import chat_socket, publish_chat
 
 from backend.app.auth import (
     create_token,
@@ -16,9 +22,12 @@ from backend.app.auth import (
     verify_password,
 )
 from backend.app.config import BackendSettings, get_settings
-from backend.app.db import Database
+from backend.app.db import Database, DatabaseBusy, close_database_connections
 from backend.app.email_service import send_otp
-from backend.app.rag_service import get_rag_service
+def get_rag_service():
+    # AI dependencies are optional for core marketplace operations.
+    from backend.app.rag_service import get_rag_service as load
+    return load()
 from backend.app.schemas import (
     AuthRequest,
     AuthResponse,
@@ -34,16 +43,37 @@ from backend.app.schemas import (
     VerifyOtpRequest,
     ProfileUpdate,
 )
-from backend.app.serializers import college_names, frontend_listing
+from backend.app.serializers import college_names, frontend_listing, listing_images, is_inactive, VISIBILITY_MARKER
 
+logger = logging.getLogger("uvicorn.error")
 app = FastAPI(title="UniOLX API", version="1.0.0")
+
+@app.exception_handler(DatabaseBusy)
+@app.exception_handler(psycopg.OperationalError)
+@app.exception_handler(psycopg.errors.QueryCanceled)
+@app.exception_handler(psycopg.errors.LockNotAvailable)
+async def database_unavailable(request: Request, exc: Exception):
+    logger.warning("Database unavailable: %s %s (%s)", request.method, request.url.path.split("/")[1:3], type(exc).__name__)
+    return JSONResponse(status_code=503, content={"detail": "Database temporarily unavailable. Please try again."})
+
+@app.on_event("shutdown")
+def close_sessions():
+    close_database_connections()
+
+from backend.app.password_reset import router as password_reset_router
+app.include_router(password_reset_router)
+from backend.app.google_auth import router as google_auth_router
+app.include_router(google_auth_router)
+app.add_api_websocket_route("/api/ws/chat", chat_socket)
 
 
 @app.on_event("startup")
 def initialize_database() -> None:
     settings = get_settings()
     database = Database.from_settings()
-    database.initialize()
+    print("Checking PostgreSQL schema...", flush=True)
+    database.check_ready()
+    print("PostgreSQL ready.", flush=True)
 
 
 app.add_middleware(
@@ -64,7 +94,7 @@ def root() -> dict[str, str]:
     }
 
 
-def _public_user(row: dict) -> dict:
+def _public_user(row: dict, connection=None) -> dict:
     result = dict(row)
     result.pop("password_hash", None)
     result["is_verified"] = bool(result.get("is_verified"))
@@ -76,23 +106,26 @@ def _public_user(row: dict) -> dict:
         "rating": result.get("rating", 5), "totalReviews": result.get("total_reviews", 0),
         "completedTrades": result.get("completed_trades", 0),
     })
-    database = Database.from_settings()
-    with database.connection() as connection:
-        college_name, college_short_name = college_names(connection, result["collegeId"])
-    result["collegeName"] = college_name
-    result["collegeShortName"] = college_short_name
+    names = result.pop("_college_names", None)
+    if names is None:
+        if connection is not None:
+            names = college_names(connection, result["collegeId"])
+        else:
+            with Database.from_settings().connection() as conn:
+                names = college_names(conn, result["collegeId"])
+    result["collegeName"], result["collegeShortName"] = names
     return result
 
 
 @app.get("/api/health", response_model=HealthResponse)
 def health(settings: BackendSettings = Depends(get_settings)) -> HealthResponse:
     database = Database.from_settings()
-    database.initialize()
     try:
-        count = get_rag_service().rag.document_count()
-    except Exception:
-        count = 0
-    return HealthResponse(status="ok", rag_indexed_listings=count)
+        database.check_ready()
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Database unavailable or schema not initialized") from exc
+    # A health request must not perform migrations or initialize external AI models.
+    return HealthResponse(status="ok", rag_indexed_listings=None)
 
 
 @app.get("/health", response_model=HealthResponse, include_in_schema=False)
@@ -103,9 +136,11 @@ def health_compatibility(settings: BackendSettings = Depends(get_settings)) -> H
 def _college_email_allowed(connection: Any, college_id: str, email: str) -> bool:
     row = connection.execute("SELECT * FROM colleges WHERE id = ?", (college_id,)).fetchone()
     email_domain = email.split("@", 1)[1].strip().lower() if "@" in email else ""
-    if row is not None and (row.get("domain") or "").strip():
+    if row is None:
+        return False
+    if (row.get("domain") or "").strip():
         college_domain = (row.get("domain") or "").strip().lower()
-        return bool(email_domain) and email_domain.endswith(college_domain)
+        return bool(email_domain) and (email_domain == college_domain or email_domain.endswith("." + college_domain))
     if not any(email_domain.endswith(tld) for tld in (".ac.in", ".edu.in", ".edu")):
         return False
     public_domains = ("gmail.com", "yahoo.com", "outlook.com", "hotmail.com", "icloud.com", "proton.me", "proton.com")
@@ -119,6 +154,8 @@ def _send_verification_code(connection: Any, email: str, user_id: str) -> bool:
     last_sent_at = datetime.fromisoformat(otp["last_sent_at"]) if otp is not None else None
     if send_count >= 3 and last_sent_at is not None and now - last_sent_at < timedelta(minutes=10):
         return False
+    if last_sent_at is not None and now - last_sent_at >= timedelta(minutes=10):
+        send_count = 0
     code = f"{secrets.randbelow(1_000_000):06d}"
     connection.execute(
         """INSERT INTO otp_codes (id, user_id, code_hash, expires_at, failed_attempts, send_count, last_sent_at)
@@ -136,6 +173,8 @@ def register(payload: AuthRequest, settings: BackendSettings = Depends(get_setti
     now = datetime.now(UTC).isoformat()
     with database.connection() as connection:
         email = payload.email.casefold().strip()
+        if not _college_email_allowed(connection, payload.college_id, email):
+            raise HTTPException(status_code=400, detail="Email domain is not allowed for this college")
         existing_row = connection.execute("SELECT * FROM users WHERE email = ?", (email,)).fetchone()
         if existing_row is not None:
             if existing_row["is_verified"]:
@@ -173,8 +212,6 @@ def register(payload: AuthRequest, settings: BackendSettings = Depends(get_setti
                     "UPDATE users SET name = ?, college_id = ?, branch = ? WHERE id = ?",
                     (name, payload.college_id, payload.branch, user_id),
                 )
-        if not _college_email_allowed(connection, payload.college_id, payload.email):
-            raise HTTPException(status_code=400, detail="Email domain is not allowed for this college")
         sent = _send_verification_code(connection, payload.email, user_id)
         if not sent:
             raise HTTPException(status_code=503, detail="Could not send the verification code. Please try again later.")
@@ -184,6 +221,7 @@ def register(payload: AuthRequest, settings: BackendSettings = Depends(get_setti
 @app.post("/api/auth/verify-otp")
 def verify_otp(payload: VerifyOtpRequest, settings: BackendSettings = Depends(get_settings)) -> AuthResponse:
     database = Database.from_settings()
+    failure = None
     with database.connection() as connection:
         row = connection.execute("SELECT * FROM users WHERE email = ?", (payload.email.casefold(),)).fetchone()
         if row is None:
@@ -195,19 +233,24 @@ def verify_otp(payload: VerifyOtpRequest, settings: BackendSettings = Depends(ge
             raise HTTPException(status_code=400, detail="No verification code requested")
         if datetime.now(UTC) > datetime.fromisoformat(otp["expires_at"]):
             raise HTTPException(status_code=400, detail="Verification code expired")
+        if (otp["failed_attempts"] or 0) >= 5:
+            raise HTTPException(status_code=429, detail="Too many failed attempts. Please request a new code.")
         code_hash = hashlib.sha256(payload.code.encode()).hexdigest()
         if not hmac_compare(code_hash, otp["code_hash"]):
             failed_attempts = (otp["failed_attempts"] or 0) + 1
             connection.execute("UPDATE otp_codes SET failed_attempts = ? WHERE id = ?", (failed_attempts, otp["id"]))
-            if failed_attempts >= 5:
-                raise HTTPException(status_code=429, detail="Too many failed attempts. Please request a new code.")
-            raise HTTPException(status_code=400, detail="Invalid verification code")
-        connection.execute("DELETE FROM otp_codes WHERE id = ?", (otp["id"],))
-        connection.execute("UPDATE users SET is_verified = 1 WHERE id = ?", (row["id"],))
-        user_id = row["id"]
-        token = create_token(user_id, settings)
-        user_row = connection.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
-    return AuthResponse(token=token, user=_public_user(dict(user_row)))
+            failure = HTTPException(status_code=429 if failed_attempts >= 5 else 400,
+                                    detail="Too many failed attempts. Please request a new code." if failed_attempts >= 5 else "Invalid verification code")
+        else:
+            connection.execute("DELETE FROM otp_codes WHERE id = ?", (otp["id"],))
+            connection.execute("UPDATE users SET is_verified = 1 WHERE id = ?", (row["id"],))
+            user_id = row["id"]
+            token = create_token(user_id, settings)
+            user_row = connection.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+            public = _public_user(dict(user_row), connection)
+    if failure:
+        raise failure
+    return AuthResponse(token=token, user=public)
 
 
 @app.post("/api/auth/resend-otp")
@@ -227,16 +270,19 @@ def resend_otp(payload: ResendOtpRequest, settings: BackendSettings = Depends(ge
 
 @app.post("/api/auth/login", response_model=AuthResponse)
 def login(payload: LoginRequest, settings: BackendSettings = Depends(get_settings)) -> AuthResponse:
+    started = time.monotonic()
     database = Database.from_settings()
     with database.connection() as connection:
         row = connection.execute(
-            "SELECT * FROM users WHERE email = ?", (payload.email.casefold(),)
+            "SELECT * FROM users WHERE email = ?", (payload.email.strip().casefold(),)
         ).fetchone()
-    if row is None or not verify_password(payload.password, row["password_hash"]):
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password")
-    if not row["is_verified"]:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail={"message": "Email not verified. Please request a verification code.", "code": "EMAIL_NOT_VERIFIED"})
-    return AuthResponse(token=create_token(row["id"], settings), user=_public_user(dict(row)))
+        if row is None or not verify_password(payload.password, row["password_hash"]):
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password")
+        if not row["is_verified"]:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail={"message": "Email not verified. Please request a verification code.", "code": "EMAIL_NOT_VERIFIED"})
+        public = _public_user(dict(row), connection)
+    logger.info("Password sign-in completed in %.2fs", time.monotonic() - started)
+    return AuthResponse(token=create_token(row["id"], settings), user=public)
 
 @app.get("/api/me")
 def me(user: dict = Depends(current_user)) -> dict:
@@ -254,6 +300,7 @@ def update_me(payload: ProfileUpdate, user: dict = Depends(current_user), settin
                 (*allowed.values(), user["id"]),
             )
             row = connection.execute("SELECT * FROM users WHERE id = ?", (user["id"],)).fetchone()
+            return _public_user(dict(row), connection)
     else:
         row = user
     return _public_user(dict(row))
@@ -297,34 +344,113 @@ def list_listings(
     college = college_id or user["college_id"]
     with database.connection() as connection:
         rows = connection.execute(
-            "SELECT * FROM listings WHERE college_id = ? AND status NOT IN ('archived') ORDER BY created_at DESC",
+            "SELECT * FROM listings WHERE college_id = ? AND status NOT IN ('archived', 'inactive') ORDER BY created_at DESC",
             (college,),
         ).fetchall()
-    return [frontend_listing(row, database) for row in rows]
+        cache = {}
+        return [frontend_listing(row, database, connection, cache) for row in rows]
+
+@app.get("/api/listings/mine")
+def my_listings(user: dict = Depends(current_user), settings: BackendSettings = Depends(get_settings)) -> list[dict]:
+    database = Database.from_settings()
+    with database.connection() as connection:
+        rows = connection.execute("SELECT * FROM listings WHERE seller_id = ? ORDER BY created_at DESC", (user["id"],)).fetchall()
+        cache = {}
+        return [frontend_listing(row, database, connection, cache) for row in rows
+                if row["status"] != "archived" or is_inactive(row)]
+
+
+@app.patch("/api/listings/{listing_id}/visibility")
+def set_listing_visibility(listing_id: str, payload: dict, user: dict = Depends(current_user), settings: BackendSettings = Depends(get_settings)) -> dict:
+    active = payload.get("active")
+    if type(active) is not bool:
+        raise HTTPException(422, "active must be a boolean")
+    database = Database.from_settings()
+    with database.connection() as connection:
+        row = connection.execute("SELECT * FROM listings WHERE id = ? AND seller_id = ? FOR UPDATE", (listing_id, user["id"])).fetchone()
+        if not row:
+            raise HTTPException(404, "Listing not found")
+        hidden = is_inactive(row)
+        if (active and row["status"] in ("available", "sold")) or (not active and hidden):
+            return frontend_listing(row, database, connection)
+        if (active and not hidden) or (not active and row["status"] not in ("available", "sold")):
+            raise HTTPException(409, "Finish or cancel the active trade before changing visibility")
+        specs = row["specs_json"]
+        specs = dict(specs if isinstance(specs, dict) else json.loads(specs or "{}"))
+        if active:
+            previous = specs.pop(VISIBILITY_MARKER, None)
+            status = "sold" if previous == "sold" or row["quantity_available"] <= 0 else "available"
+        else:
+            specs[VISIBILITY_MARKER] = "sold" if row["status"] == "sold" or row["quantity_available"] <= 0 else True
+            status = "archived"
+        connection.execute("UPDATE listings SET status = ?, specs_json = ? WHERE id = ?", (status, json.dumps(specs), listing_id))
+        row = connection.execute("SELECT * FROM listings WHERE id = ?", (listing_id,)).fetchone()
+        return frontend_listing(row, database, connection)
+
 
 @app.get("/api/listings/{listing_id}")
 def get_listing(listing_id: str, user: dict = Depends(current_user), settings: BackendSettings = Depends(get_settings)) -> dict:
     database = Database.from_settings()
     with database.connection() as connection:
         row = connection.execute("SELECT * FROM listings WHERE id = ?", (listing_id,)).fetchone()
-    return frontend_listing(row, database) if row else (_ for _ in ()).throw(HTTPException(404, "Listing not found"))
+        return frontend_listing(row, database, connection) if row and (row["status"] not in ("archived", "inactive") or (is_inactive(row) and row["seller_id"] == user["id"])) else (_ for _ in ()).throw(HTTPException(404, "Listing not found"))
 
 @app.patch("/api/listings/{listing_id}")
 def update_listing(listing_id: str, payload: ListingUpdate, user: dict = Depends(current_user), settings: BackendSettings = Depends(get_settings)) -> dict:
     database = Database.from_settings()
     values = payload.model_dump(exclude_none=True)
-    if "specs" in values: values["specs_json"] = json.dumps(values.pop("specs"))
+    if "specs" in values:
+        specs = values.pop("specs")
+        specs.pop(VISIBILITY_MARKER, None)
+        values["specs_json"] = json.dumps(specs)
+    if "images" in values:
+        images = values.pop("images")
+        if any(len(image) > 2_800_000 or not image.startswith(("https://", "data:image/jpeg;base64,", "data:image/png;base64,", "data:image/webp;base64,")) for image in images):
+            raise HTTPException(422, "Use JPEG, PNG or WebP images up to 2 MB each")
+        values["images_json"] = json.dumps(images)
     with database.connection() as connection:
-        row = connection.execute("SELECT * FROM listings WHERE id = ? AND seller_id = ?", (listing_id, user["id"])).fetchone()
+        row = connection.execute("SELECT * FROM listings WHERE id = ? AND seller_id = ? FOR UPDATE", (listing_id, user["id"])).fetchone()
         if not row: raise HTTPException(404, "Listing not found")
+        if "quantity_available" in values:
+            if row["status"] not in ("available", "sold") or "status" in values:
+                raise HTTPException(409, "Only available or sold listings can be restocked. Reactivate hidden listings first.")
+            if connection.execute("SELECT 1 FROM trades WHERE listing_id=? AND status='reserved'", (listing_id,)).fetchone():
+                raise HTTPException(409, "Finish or cancel the active trade before changing stock")
+            # Keep the already-consumed stock count; quantity is the new available stock.
+            values["quantity_total"] = row["quantity_total"] - row["quantity_available"] + values["quantity_available"]
+            values["status"] = "available"
+        if is_inactive(row):
+            if values.get("status") not in (None, "archived"):
+                raise HTTPException(409, "Use Reactivate to restore this listing")
+            if "specs_json" in values or values.get("status") == "archived":
+                raw = values.get("specs_json", row["specs_json"])
+                specs = dict(raw if isinstance(raw, dict) else json.loads(raw or "{}"))
+                if values.get("status") == "archived":
+                    specs.pop(VISIBILITY_MARKER, None)
+                else:
+                    old_specs = row["specs_json"]
+                    old_specs = old_specs if isinstance(old_specs, dict) else json.loads(old_specs or "{}")
+                    specs[VISIBILITY_MARKER] = old_specs[VISIBILITY_MARKER]
+                values["specs_json"] = json.dumps(specs)
         if values:
             connection.execute(f"UPDATE listings SET {', '.join(f'{k} = ?' for k in values)} WHERE id = ?", (*values.values(), listing_id))
         row = connection.execute("SELECT * FROM listings WHERE id = ?", (listing_id,)).fetchone()
-    return frontend_listing(row, database)
+        return frontend_listing(row, database, connection)
 
 @app.delete("/api/listings/{listing_id}", status_code=204)
 def archive_listing(listing_id: str, user: dict = Depends(current_user), settings: BackendSettings = Depends(get_settings)) -> None:
-    update_listing(listing_id, ListingUpdate(status="archived"), user, settings)
+    database = Database.from_settings()
+    with database.connection() as connection:
+        row = connection.execute("SELECT * FROM listings WHERE id = ? AND seller_id = ? FOR UPDATE", (listing_id, user["id"])).fetchone()
+        if not row:
+            raise HTTPException(404, "Listing not found")
+        if row["status"] == "reserved" or connection.execute("SELECT 1 FROM trades WHERE listing_id=? AND status='reserved'", (listing_id,)).fetchone():
+            raise HTTPException(409, "Finish or cancel the active trade before deleting this listing")
+        raw = row["specs_json"]
+        specs = dict(raw if isinstance(raw, dict) else json.loads(raw or "{}"))
+        specs.pop(VISIBILITY_MARKER, None)
+        connection.execute("UPDATE listings SET status='archived', specs_json=? WHERE id=?", (json.dumps(specs), listing_id))
+        connection.execute("DELETE FROM wishlist WHERE listing_id=?", (listing_id,))
 
 
 @app.post("/api/listings", status_code=201)
@@ -333,6 +459,8 @@ def create_listing(
     user: dict = Depends(current_user),
     settings: BackendSettings = Depends(get_settings),
 ) -> dict:
+    if any(len(image) > 2_800_000 or not image.startswith(("https://", "data:image/jpeg;base64,", "data:image/png;base64,", "data:image/webp;base64,")) for image in payload.images):
+        raise HTTPException(422, "Use JPEG, PNG or WebP images up to 2 MB each")
     listing_id = str(uuid.uuid4())
     now = datetime.now(UTC).isoformat()
     database = Database.from_settings()
@@ -340,8 +468,8 @@ def create_listing(
         connection.execute(
             """INSERT INTO listings
                (id, seller_id, college_id, title, category, description, price, condition,
-                specs_json, pickup_location, quantity_total, quantity_available, created_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                specs_json, pickup_location, quantity_total, quantity_available, created_at, images_json)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 listing_id,
                 user["id"],
@@ -351,15 +479,16 @@ def create_listing(
                 payload.description,
                 payload.price,
                 payload.condition,
-                json.dumps(payload.specs),
+                json.dumps({k: v for k, v in payload.specs.items() if k != VISIBILITY_MARKER}),
                 payload.pickup_location,
                 payload.quantity_total,
                 payload.quantity_total,
                 now,
+                json.dumps(payload.images),
             ),
         )
         row = connection.execute("SELECT * FROM listings WHERE id = ?", (listing_id,)).fetchone()
-    return frontend_listing(row, database)
+        return frontend_listing(row, database, connection)
 
 
 @app.post("/api/rag/search")
@@ -367,7 +496,7 @@ def rag_search(payload: SearchRequest, user: dict = Depends(current_user)) -> di
     try:
         return get_rag_service().query(payload.query, payload.college_id or user["college_id"])
     except Exception as exc:
-        raise HTTPException(status_code=503, detail=f"RAG search unavailable: {exc}") from exc
+        raise HTTPException(status_code=503, detail="AI search unavailable. Check the OpenRouter key and listing index.") from exc
 
 
 @app.post("/api/rag/ingest")
@@ -377,7 +506,7 @@ def rag_ingest(user: dict = Depends(current_user)) -> dict[str, int]:
     try:
         return {"indexed": get_rag_service().ingest()}
     except Exception as exc:
-        raise HTTPException(status_code=503, detail=f"RAG ingestion failed: {exc}") from exc
+        raise HTTPException(status_code=503, detail="AI indexing failed. Check the server configuration.") from exc
 
 
 # ---------------------------------------------------------------------------
@@ -472,7 +601,6 @@ def _message_json(r: dict, viewer_id: str) -> dict:
 # seller in person, and the seller types it in to finish the trade. The PIN is never saved as plain text:
 # it is worked out from a secret (PIN_SECRET) plus a random value kept with the trade, so the buyer can
 # see it again later, but nobody reading the database can.
-PIN_LIFETIME = timedelta(minutes=15)
 MAX_PIN_ATTEMPTS = 5
 
 
@@ -505,14 +633,11 @@ def _pin_matches(settings: BackendSettings, trade: dict, entered: str) -> bool:
     return hmac_compare(hashlib.sha256(entered.encode()).hexdigest(), trade["pin_hash"])
 
 
-def _is_expired(trade: dict) -> bool:
-    expires = trade.get("expires_at")
-    return bool(expires) and datetime.fromisoformat(expires) < datetime.now(UTC)
-
-
-def _expires_ms(trade: dict) -> int | None:
-    expires = trade.get("expires_at")
-    return int(datetime.fromisoformat(expires).timestamp() * 1000) if expires else None
+def _listing_thumbnail(row: dict) -> str:
+    images = listing_images({"id": row["listing_id"], "title": row["title"],
+                             "category": row.get("listing_category", ""),
+                             "images_json": row.get("listing_images_json", "[]")})
+    return images[0] if images else ""
 
 
 def _trade_json(row: dict, connection: Any, settings: BackendSettings, viewer_id: str) -> dict:
@@ -530,23 +655,22 @@ def _trade_json(row: dict, connection: Any, settings: BackendSettings, viewer_id
         and row["status"] == "reserved"
         and bool(row.get("pin_nonce"))
         and not locked
-        and not _is_expired(row)
     )
     return {
         "id": row["id"], "listingId": row["listing_id"], "listingTitle": row["title"],
-        "listingImage": "", "price": row["price"], "quantity": row.get("quantity") or 1,
+        "listingImage": _listing_thumbnail(row), "price": row["price"], "quantity": row.get("quantity") or 1,
         "buyerId": row["buyer_id"], "buyerName": buyer["name"] if buyer else "", "buyerCollege": buyer_college,
         "sellerId": row["seller_id"], "sellerName": seller["name"] if seller else "", "sellerCollege": seller_college,
         "pickupSpot": row["pickup_location"], "scheduledTime": row.get("scheduled_time") or row["created_at"],
         "status": row["status"].capitalize(),
         "confirmationPin": _pin_from_nonce(settings, row["id"], row["pin_nonce"]) if show_pin else "",
-        "attemptsLeft": row["attempts_left"], "isLocked": locked, "expiresAt": _expires_ms(row),
+        "attemptsLeft": row["attempts_left"], "isLocked": locked, "expiresAt": None,
         "createdAt": row["created_at"], "completedAt": row["completed_at"], "cancelledAt": row.get("cancelled_at"),
         "conversationId": conversation["id"] if conversation else None,
     }
 
 
-_TRADE_SELECT = "SELECT t.*, l.title FROM trades t JOIN listings l ON l.id=t.listing_id "
+_TRADE_SELECT = "SELECT t.*, l.title, l.category AS listing_category, l.images_json AS listing_images_json FROM trades t JOIN listings l ON l.id=t.listing_id "
 
 
 @app.post("/api/trades", status_code=201)
@@ -582,7 +706,7 @@ def create_trade(
                 trade_id, listing["id"], user["id"], listing["seller_id"],
                 listing["price"] * payload.quantity, payload.pickup_location, check_value, MAX_PIN_ATTEMPTS,
                 now.isoformat(), payload.quantity, payload.scheduled_time,
-                (now + PIN_LIFETIME).isoformat(), nonce,
+                None, nonce,
             ),
         )
         connection.execute("UPDATE listings SET status = 'reserved' WHERE id = ?", (listing["id"],))
@@ -644,8 +768,6 @@ def confirm_trade(
             raise HTTPException(status_code=409, detail="Trade is no longer active")
         if trade["attempts_left"] <= 0:
             raise HTTPException(status_code=423, detail="Too many wrong PINs. The buyer must generate a new PIN to unlock this trade.")
-        if _is_expired(trade):
-            raise HTTPException(status_code=410, detail="This PIN has expired. Ask the buyer to generate a new PIN.")
         if _pin_matches(settings, trade, payload.pin):
             listing = connection.execute("SELECT * FROM listings WHERE id = ? FOR UPDATE", (trade["listing_id"],)).fetchone()
             if listing is None:
@@ -704,7 +826,7 @@ def cancel_trade(trade_id: str, user: dict = Depends(current_user), settings: Ba
 
 @app.post("/api/trades/{trade_id}/regenerate")
 def regenerate_trade(trade_id: str, user: dict = Depends(current_user), settings: BackendSettings = Depends(get_settings)) -> dict:
-    """The BUYER asks for a fresh PIN (after it expired or the trade got locked). Resets the timer and the attempts."""
+    """The BUYER asks for a fresh PIN and resets the attempts."""
     database = Database.from_settings()
     with database.connection() as connection:
         row = connection.execute("SELECT * FROM trades WHERE id=? AND buyer_id=? FOR UPDATE", (trade_id, user["id"])).fetchone()
@@ -713,15 +835,14 @@ def regenerate_trade(trade_id: str, user: dict = Depends(current_user), settings
         if row["status"] != "reserved":
             raise HTTPException(409, "Only an active trade can get a new PIN")
         pin, nonce, check_value = _new_pin(settings, trade_id)
-        expires = datetime.now(UTC) + PIN_LIFETIME
         connection.execute(
             "UPDATE trades SET pin_hash=?, pin_nonce=?, attempts_left=?, expires_at=? WHERE id=?",
-            (check_value, nonce, MAX_PIN_ATTEMPTS, expires.isoformat(), trade_id),
+            (check_value, nonce, MAX_PIN_ATTEMPTS, None, trade_id),
         )
     return {
         "success": True, "newPin": pin, "attemptsLeft": MAX_PIN_ATTEMPTS,
-        "expiresAt": int(expires.timestamp() * 1000),
-        "message": "New 6-digit PIN generated! Valid for 15 minutes.",
+        "expiresAt": None,
+        "message": "New 6-digit PIN generated!",
     }
 
 
@@ -745,8 +866,9 @@ def wishlist_toggle(listing_id: str, user: dict = Depends(current_user), setting
 def get_wishlist(user: dict = Depends(current_user), settings: BackendSettings = Depends(get_settings)) -> list[dict]:
     database = Database.from_settings()
     with database.connection() as connection:
-        rows = connection.execute("SELECT l.* FROM listings l JOIN wishlist w ON w.listing_id=l.id WHERE w.user_id=? ORDER BY w.created_at DESC", (user["id"],)).fetchall()
-    return [frontend_listing(row, database) for row in rows]
+        rows = connection.execute("SELECT l.* FROM listings l JOIN wishlist w ON w.listing_id=l.id WHERE w.user_id=? AND l.status NOT IN ('archived', 'inactive') ORDER BY w.created_at DESC", (user["id"],)).fetchall()
+        cache = {}
+        return [frontend_listing(row, database, connection, cache) for row in rows]
 
 
 def _conversation_json(connection: Any, row: dict, user: dict) -> dict:
@@ -767,7 +889,7 @@ def _conversation_json(connection: Any, row: dict, user: dict) -> dict:
         "listingId": row["listing_id"],
         "listingTitle": row["title"],
         "listingPrice": row["price"],
-        "listingImage": "",
+        "listingImage": _listing_thumbnail(row),
         "listingStatus": row["status"].capitalize(),
         "buyerId": row["buyer_id"],
         "sellerId": row["seller_id"],
@@ -785,7 +907,7 @@ def _conversation_json(connection: Any, row: dict, user: dict) -> dict:
 
 
 _CONVERSATION_SELECT = (
-    "SELECT c.*, l.title, l.price, l.status, l.seller_id AS listing_seller_id "
+    "SELECT c.*, l.title, l.price, l.status, l.seller_id AS listing_seller_id, l.category AS listing_category, l.images_json AS listing_images_json "
     "FROM conversations c JOIN listings l ON l.id=c.listing_id "
 )
 
@@ -820,6 +942,7 @@ def send_message(
             connection, other_id, f"New message from {user['name']}", text[:120], "message",
             f"/messages?conv={conversation_id}", merge_unread=True,
         )
+    publish_chat(user["id"], other_id)
     return {"id": message_id, "conversationId": conversation_id, "senderId": user["id"], "text": text, "timestamp": now, "isMine": True, "status": "sent"}
 
 

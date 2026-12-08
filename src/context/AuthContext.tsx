@@ -3,12 +3,14 @@ import { User, College } from '../types';
 import {
   getCurrentUser,
   login,
+  loginWithGoogle,
   registerUser,
   verifyOtp,
   resendVerificationOtp,
   logout,
   getCollegeById
 } from '../api';
+import type { GoogleAuthInput, GoogleAuthResult } from '../api/backend';
 
 interface AuthContextType {
   user: User | null;
@@ -23,6 +25,7 @@ interface AuthContextType {
     arg1: { email: string; password: string } | string,
     arg2?: string
   ) => Promise<{ success: boolean; user?: User; error?: string; code?: string }>;
+  googleLogin: (payload: GoogleAuthInput) => Promise<GoogleAuthResult>;
   register: (data: {
     collegeId: string;
     name: string;
@@ -105,6 +108,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return { success: false, error: res.error || 'Failed to sign in', code: res.code };
   };
 
+  const handleGoogleLogin = async (payload: GoogleAuthInput): Promise<GoogleAuthResult> => {
+    const result = await loginWithGoogle(payload);
+    if (result.status === 'authenticated') {
+      const col = await getCollegeById(result.user.collegeId);
+      setSelectedCollege(col);
+      setUser(result.user);
+      setPendingEmail('');
+    }
+    return result;
+  };
+
   const handleRegister = async (data: {
     collegeId: string;
     name: string;
@@ -173,6 +187,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         pendingEmail,
         setPendingEmail,
         login: handleLogin,
+        googleLogin: handleGoogleLogin,
         register: handleRegister,
         verifyOtp: handleVerifyOtp,
         resendOtp: handleResendOtp,

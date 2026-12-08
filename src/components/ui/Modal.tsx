@@ -114,7 +114,7 @@ export const Modal: React.FC<ModalProps> = ({
       <div
         ref={dialogRef}
         onClick={(e) => e.stopPropagation()}
-        className={`relative w-full ${maxWidthClasses[maxWidth]} max-h-[calc(100dvh-32px)] m-auto bg-white rounded-3xl shadow-2xl border-2 border-[#EFE6D8] flex flex-col overflow-hidden z-10 transform transition-all duration-200 animate-in fade-in zoom-in-95`}
+        className={`relative w-full ${maxWidthClasses[maxWidth]} max-h-[calc(100dvh-32px)] m-auto bg-white rounded-3xl shadow-2xl border border-[#E8DFD3] flex flex-col overflow-hidden z-10 transform transition-all duration-200 animate-in fade-in zoom-in-95`}
       >
         {/* 1. Header: fixed, does not shrink (shrink-0) */}
         {(title || subtitle) ? (

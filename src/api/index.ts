@@ -192,10 +192,11 @@ export async function requestNewCollege(data: {
 
 export async function getCurrentUser(): Promise<User | null> {
   if (isBackendConfigured()) {
+    if (!localStorage.getItem(TOKEN_STORAGE_KEY)) return null;
     try {
       return await backend.getBackendUser();
     } catch {
-      return memoryUser ? { ...memoryUser } : null;
+      return null;
     }
   }
   await delay(40);
@@ -333,6 +334,17 @@ export async function login(
   localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(memoryUser));
   localStorage.setItem(TOKEN_STORAGE_KEY, `mock_token_${Date.now()}`);
   return { success: true, user: memoryUser };
+}
+
+export async function loginWithGoogle(payload: backend.GoogleAuthInput): Promise<backend.GoogleAuthResult> {
+  if (!isBackendConfigured()) throw new Error('Google sign-in requires normal mode.');
+  const result = await backend.backendGoogleAuth(payload);
+  if (result.status === 'authenticated') {
+    memoryUser = result.user;
+    localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(result.user));
+    localStorage.setItem(TOKEN_STORAGE_KEY, result.token);
+  }
+  return result;
 }
 
 export const loginUser = login;
@@ -540,9 +552,13 @@ export async function logout(): Promise<void> {
 export const logoutUser = logout;
 
 export async function getListings(filters?: ListingFilters): Promise<Listing[]> {
-  if (isBackendConfigured()) return backend.backendGetListings(filters?.collegeId && filters.collegeId !== 'all' ? filters.collegeId : undefined);
-  await delay();
-  let results = [...memoryListings];
+  let results: Listing[];
+  if (isBackendConfigured()) {
+    results = await backend.backendGetListings(filters?.collegeId && filters.collegeId !== 'all' ? filters.collegeId : undefined);
+  } else {
+    await delay();
+    results = memoryListings.filter(l => l.status !== 'Inactive');
+  }
 
   if (filters?.collegeId && filters.collegeId !== 'all') {
     results = results.filter((item) => item.collegeId.toLowerCase() === filters.collegeId!.toLowerCase());
@@ -603,7 +619,7 @@ export async function getListingById(id: string): Promise<Listing | null> {
 export async function getFeaturedListings(collegeId?: string): Promise<Listing[]> {
   if (isBackendConfigured()) return backend.backendGetListings(collegeId);
   await delay();
-  let items = [...memoryListings];
+  let items = memoryListings.filter(l => l.status !== 'Inactive');
   if (collegeId && collegeId !== 'all') {
     items = items.filter((l) => l.collegeId.toLowerCase() === collegeId.toLowerCase());
   }
@@ -699,7 +715,7 @@ function normalizeTrade(raw: any): Trade {
     ...trade,
     status: trade.status === 'Reserved' ? 'Pending' : trade.status,
     confirmationPin: trade.confirmationPin || pin || '',
-    expiresAt: trade.expiresAt ?? undefined,
+    expiresAt: undefined,
     completedAt: trade.completedAt ?? undefined,
     cancelledAt: trade.cancelledAt ?? undefined,
     conversationId: trade.conversationId ?? undefined
@@ -801,7 +817,6 @@ export async function createTrade(data: {
     confirmationPin: randomPin,
     attemptsLeft: 5,
     isLocked: false,
-    expiresAt: Date.now() + 15 * 60 * 1000, // 15 minutes expiry
     createdAt: 'Just now'
   };
 
@@ -842,7 +857,7 @@ export async function confirmTradePin(
       .backendConfirmTrade(tradeId, enteredPin)
       .then(() => ({ success: true, message: 'Trade completed, listing marked as sold!' }))
       .catch((e) => {
-        // The server answers with a status code: 423 = locked, 410 = PIN expired, 409/404 = trade not usable,
+        // The server answers with a status code: 423 = locked, 409/404 = trade not usable,
         // 400 = wrong PIN with "N attempts left" in the message.
         const err = e as Error & { status?: number };
         const message = err instanceof Error && err.message ? err.message : 'Unable to confirm trade';
@@ -852,7 +867,6 @@ export async function confirmTradePin(
           message,
           attemptsLeft: err.status === 423 ? 0 : left ? Number(left[1]) : undefined,
           locked: err.status === 423,
-          expired: err.status === 410,
           unavailable: err.status === 409 || err.status === 404
         };
       });
@@ -871,15 +885,6 @@ export async function confirmTradePin(
       message: 'Trade is locked due to too many failed attempts (5/5). Please contact campus support or cancel.',
       locked: true,
       attemptsLeft: 0
-    };
-  }
-
-  // Check if expired
-  if (trade.expiresAt && Date.now() > trade.expiresAt) {
-    return {
-      success: false,
-      message: 'Trade PIN has expired. The buyer must regenerate a new PIN from their trade screen.',
-      expired: true
     };
   }
 
@@ -988,17 +993,23 @@ export async function regenerateTradePin(tradeId: string): Promise<{ success: bo
   trade.confirmationPin = newPin;
   trade.attemptsLeft = 5;
   trade.isLocked = false;
-  trade.expiresAt = Date.now() + 15 * 60 * 1000;
+  trade.expiresAt = undefined;
 
-  return { success: true, newPin, message: 'New 6-digit PIN generated! Valid for 15 minutes.' };
+  return { success: true, newPin, message: 'New 6-digit PIN generated!' };
 }
 
-export async function deactivateListing(listingId: string): Promise<Listing | null> {
-  if (isBackendConfigured()) return backend.backendRequest<Listing>(`/api/listings/${listingId}`, { method: 'PATCH', body: JSON.stringify({ status: 'available' }) }).catch(() => null);
+export async function getMyListings(): Promise<Listing[]> {
+  if (isBackendConfigured()) return backend.backendRequest<Listing[]>('/api/listings/mine');
+  const user = await getCurrentUser();
+  return memoryListings.filter(l => l.seller.id === user?.id);
+}
+
+export async function deactivateListing(listingId: string, active: boolean): Promise<Listing | null> {
+  if (isBackendConfigured()) return backend.backendRequest<Listing>(`/api/listings/${listingId}/visibility`, { method: 'PATCH', body: JSON.stringify({ active }) });
   await delay(100);
   const listing = memoryListings.find((l) => l.id === listingId);
-  if (!listing) return null;
-  listing.status = listing.status === 'Reserved' ? 'Available' : 'Reserved';
+  if (!listing || !['Available', 'Inactive'].includes(listing.status)) return null;
+  listing.status = active ? 'Available' : 'Inactive';
   saveListings();
   return { ...listing };
 }
@@ -1016,7 +1027,7 @@ export async function archiveListing(listingId: string): Promise<boolean> {
 }
 
 export async function updateListing(listingId: string, updates: Partial<Listing>): Promise<Listing | null> {
-  if (isBackendConfigured()) return backend.backendRequest<Listing>(`/api/listings/${listingId}`, { method: 'PATCH', body: JSON.stringify(updates) }).catch(() => null);
+  if (isBackendConfigured()) return backend.backendRequest<Listing>(`/api/listings/${listingId}`, { method: 'PATCH', body: JSON.stringify({ ...updates, ...(updates.campusPickupSpot !== undefined ? { pickup_location: updates.campusPickupSpot } : {}), ...(updates.quantity !== undefined ? { quantity_available: updates.quantity } : {}) }) }).catch(() => null);
   await delay(150);
   const listing = memoryListings.find((l) => l.id === listingId);
   if (!listing) return null;
@@ -1349,9 +1360,9 @@ export async function searchListingsWithAI(
   criteriaOverrides?: ParsedCriterion[],
   previousCriteria?: ParsedCriterion[]
 ): Promise<AISearchResult> {
-  if (isBackendConfigured() && !criteriaOverrides && !previousCriteria) {
-    const activeUser = memoryUser || currentUser;
-    return searchWithBackend(query, activeUser.collegeId);
+  if (isBackendConfigured()) {
+    const refined = criteriaOverrides?.map(c => `${c.key}: ${c.value}`).join(", ");
+    return searchWithBackend(refined ? `${query}. Criteria: ${refined}` : query);
   }
 
   await delay(250);

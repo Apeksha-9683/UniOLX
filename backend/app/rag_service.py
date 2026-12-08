@@ -46,10 +46,10 @@ class RAGService:
                 row = connection.execute(
                     "SELECT * FROM listings WHERE id = ?", (result.listing_id,)
                 ).fetchone()
-                if row is not None:
+                if row is not None and row["status"] == "available" and (not college_id or row["college_id"] == college_id):
                     result_rows.append(
                         {
-                            "listing": frontend_listing(row, database),
+                            "listing": frontend_listing(row, database, connection),
                             "matchScore": round(
                                 max(result.rerank_score or result.similarity or 0.0, 0.0) * 100,
                                 1,

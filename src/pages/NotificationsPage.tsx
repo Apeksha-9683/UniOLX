@@ -120,7 +120,7 @@ export const NotificationsPage: React.FC = () => {
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl sm:text-3xl font-black text-[#1F1A17] tracking-tight">
+          <h1 className="text-2xl sm:text-3xl font-semibold text-[#1F1A17] tracking-tight">
             Notifications
           </h1>
           <p className="text-xs sm:text-sm text-[#6B625A] mt-1">
@@ -151,7 +151,7 @@ export const NotificationsPage: React.FC = () => {
           }`}
         >
           <span>All</span>
-          <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-white/20">
+          <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-white/20">
             {notifications.length}
           </span>
         </button>
@@ -166,7 +166,7 @@ export const NotificationsPage: React.FC = () => {
         >
           <span>Unread</span>
           {unreadCount > 0 && (
-            <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-[#E5383B] text-white">
+            <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[#E5383B] text-white">
               {unreadCount}
             </span>
           )}
@@ -174,7 +174,7 @@ export const NotificationsPage: React.FC = () => {
       </div>
 
       {/* Notifications List */}
-      <div className="bg-white rounded-3xl border-2 border-[#EFE6D8] shadow-sm divide-y divide-[#F2E7D7] overflow-hidden">
+      <div className="bg-white rounded-3xl border border-[#E8DFD3] shadow-sm divide-y divide-[#F2E7D7] overflow-hidden">
         {loading ? (
           <div className="p-6 space-y-4">
             <Skeleton variant="rectangular" className="h-16 w-full rounded-2xl" count={4} />

@@ -1,11 +1,9 @@
 import { AISearchResult, Listing, User } from '../types';
 
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL?.replace(/\/$/, '');
+const API_BASE_URL = import.meta.env.PROD ? '' : (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
+const DEMO_MODE = import.meta.env.DEV && import.meta.env.VITE_DEMO_MODE === 'true';
 
 function apiUrl(path: string): string {
-  if (!API_BASE_URL) {
-    throw new Error('Backend API URL is not configured');
-  }
   return `${API_BASE_URL}${path}`;
 }
 
@@ -15,14 +13,22 @@ function authHeaders(): HeadersInit {
 }
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const response = await fetch(apiUrl(path), {
+  let response: Response;
+  try {
+    response = await fetch(apiUrl(path), {
+    signal: AbortSignal.timeout(45000),
     ...init,
     headers: {
       'Content-Type': 'application/json',
       ...authHeaders(),
       ...(init.headers || {})
     }
-  });
+    });
+  } catch (error) {
+    throw new Error(error instanceof DOMException && error.name === 'TimeoutError'
+      ? 'Server response timed out. Check the backend and database.'
+      : 'Cannot reach UniOLX API. Check that the backend is running.');
+  }
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
     const detail = body?.detail;
@@ -37,7 +43,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 }
 
 export function isBackendConfigured(): boolean {
-  return Boolean(API_BASE_URL);
+  return !DEMO_MODE;
 }
 
 function normalizeUser(user: Partial<User> & { id: string; email: string }): User {
@@ -82,6 +88,27 @@ export async function backendLogin(email: string, password: string): Promise<{ t
     body: JSON.stringify({ email, password })
   });
   return { ...result, user: normalizeUser(result.user) };
+}
+
+export interface GoogleAuthInput {
+  id_token: string;
+  college_id?: string;
+  password?: string;
+  code?: string;
+  resend?: boolean;
+}
+
+export type GoogleAuthResult =
+  | { status: 'authenticated'; token: string; user: User }
+  | { status: 'password_required'; email: string }
+  | { status: 'college_required'; email: string; colleges: { id: string; name: string }[] }
+  | { status: 'otp_required'; email: string; college_id: string };
+
+export async function backendGoogleAuth(payload: GoogleAuthInput): Promise<GoogleAuthResult> {
+  const result = await request<GoogleAuthResult>('/api/auth/google', {
+    method: 'POST', body: JSON.stringify(payload)
+  });
+  return result.status === 'authenticated' ? { ...result, user: normalizeUser(result.user) } : result;
 }
 
 export async function backendRegister(payload: {
@@ -143,3 +170,10 @@ export const backendMarkConversationRead = (id: string) => request<any>(`/api/co
 export const backendCreateConversation = (listingId: string) => request<any>(`/api/conversations?listing_id=${encodeURIComponent(listingId)}`, { method: 'POST' });
 export const backendGetNotifications = () => request<any[]>('/api/notifications');
 export const backendReadNotification = (id: string) => request<any>(`/api/notifications/${id}/read`, { method: 'POST' });
+
+export function requestPasswordReset(email: string): Promise<{message: string}> {
+  return request('/api/auth/forgot-password', {method: 'POST', body: JSON.stringify({email})});
+}
+export function completePasswordReset(email: string, code: string, password: string): Promise<{message: string}> {
+  return request('/api/auth/reset-password', {method: 'POST', body: JSON.stringify({email, code, password})});
+}

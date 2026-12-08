@@ -75,6 +75,15 @@ export const RegisterPage: React.FC = () => {
   const otpRefs = useRef<(HTMLInputElement | null)[]>([]);
   const [expirySeconds, setExpirySeconds] = useState(600);
   const [resendCooldown, setResendCooldown] = useState(60);
+  const resendInFlight = useRef(false);
+  const expiryAt = useRef(Date.now() + 600_000);
+  const resendAt = useRef(Date.now() + 60_000);
+  const restartOtpTimers = () => {
+    expiryAt.current = Date.now() + 600_000;
+    resendAt.current = Date.now() + 60_000;
+    setExpirySeconds(600);
+    setResendCooldown(60);
+  };
   const [otpError, setOtpError] = useState('');
   const [isVerifying, setIsVerifying] = useState(false);
   const [isVerifiedSuccess, setIsVerifiedSuccess] = useState(false);
@@ -259,8 +268,7 @@ export const RegisterPage: React.FC = () => {
       setStep(3);
       showToast('Account created! A 6-digit OTP code has been sent.', 'success');
       // Start timers for Step 3
-      setExpirySeconds(600);
-      setResendCooldown(60);
+      restartOtpTimers();
     } else {
       setEmailError(res.error || 'Failed to create account.');
       showToast(res.error || 'Registration failed', 'error');
@@ -268,23 +276,17 @@ export const RegisterPage: React.FC = () => {
   };
 
   // ================= STEP 3 HANDLERS =================
-  // Live countdown timer for OTP
+  // Use a wall-clock deadline so background tabs do not slow the countdown.
   useEffect(() => {
-    if (step !== 3 || expirySeconds <= 0) return;
-    const interval = setInterval(() => {
-      setExpirySeconds((prev) => (prev > 0 ? prev - 1 : 0));
-    }, 1000);
-    return () => clearInterval(interval);
-  }, [step, expirySeconds]);
-
-  // Live countdown timer for resend cooldown
-  useEffect(() => {
-    if (step !== 3 || resendCooldown <= 0) return;
-    const interval = setInterval(() => {
-      setResendCooldown((prev) => (prev > 0 ? prev - 1 : 0));
-    }, 1000);
-    return () => clearInterval(interval);
-  }, [step, resendCooldown]);
+    if (step !== 3) return;
+    const tick = () => {
+      setExpirySeconds(Math.max(0, Math.ceil((expiryAt.current - Date.now()) / 1000)));
+      setResendCooldown(Math.max(0, Math.ceil((resendAt.current - Date.now()) / 1000)));
+    };
+    tick();
+    const timer = window.setInterval(tick, 250);
+    return () => window.clearInterval(timer);
+  }, [step]);
 
   // Focus first OTP box on entering step 3
   useEffect(() => {
@@ -354,7 +356,7 @@ export const RegisterPage: React.FC = () => {
 
     if (res.success) {
       setIsVerifiedSuccess(true);
-      showToast('Verified successfully! Logging you into Campus Mart.', 'success');
+      showToast('Verified successfully! Logging you into UniOLX.', 'success');
       setTimeout(() => {
         navigate('/');
       }, 1200);
@@ -365,26 +367,30 @@ export const RegisterPage: React.FC = () => {
   };
 
   const handleResend = async () => {
-    if (resendCooldown > 0) return;
+    if (resendCooldown > 0 || resendInFlight.current) return;
+    resendInFlight.current = true;
+    try {
     setOtpError('');
     setOtp(['', '', '', '', '', '']);
     otpRefs.current[0]?.focus();
-    setResendCooldown(60);
-    setExpirySeconds(600);
+
+
 
     const res = await resendOtp(email);
+    if (res.success) restartOtpTimers();
     showToast(res.message, res.success ? 'success' : 'error');
+    } finally { resendInFlight.current = false; }
   };
 
   return (
     <div className="max-w-xl mx-auto w-full px-4 py-4">
-      <div className="bg-white rounded-3xl p-6 sm:p-8 border-2 border-[#EFE6D8] shadow-xl shadow-[#FFC72C]/10 space-y-6">
+      <div className="bg-white rounded-2xl p-6 sm:p-8 border border-[#E8DFD3] shadow-xl shadow-[#FFC72C]/10 space-y-6">
         {/* Step Indicator Header */}
         <div className="space-y-4">
           <div className="flex items-center justify-between text-xs font-bold text-[#8C827A] px-2">
             <div className={`flex items-center gap-1.5 ${step >= 1 ? 'text-[#FF7A1A]' : ''}`}>
               <div
-                className={`w-6 h-6 rounded-full flex items-center justify-center text-xs font-black transition-colors ${
+                className={`w-6 h-6 rounded-full flex items-center justify-center text-xs font-semibold transition-colors ${
                   step > 1
                     ? 'bg-[#10B981] text-white'
                     : step === 1
@@ -401,7 +407,7 @@ export const RegisterPage: React.FC = () => {
 
             <div className={`flex items-center gap-1.5 ${step >= 2 ? 'text-[#FF7A1A]' : ''}`}>
               <div
-                className={`w-6 h-6 rounded-full flex items-center justify-center text-xs font-black transition-colors ${
+                className={`w-6 h-6 rounded-full flex items-center justify-center text-xs font-semibold transition-colors ${
                   step > 2
                     ? 'bg-[#10B981] text-white'
                     : step === 2
@@ -418,7 +424,7 @@ export const RegisterPage: React.FC = () => {
 
             <div className={`flex items-center gap-1.5 ${step === 3 ? 'text-[#FF7A1A]' : ''}`}>
               <div
-                className={`w-6 h-6 rounded-full flex items-center justify-center text-xs font-black transition-colors ${
+                className={`w-6 h-6 rounded-full flex items-center justify-center text-xs font-semibold transition-colors ${
                   step === 3
                     ? 'bg-[#FF7A1A] text-white shadow-xs shadow-[#FF7A1A]/40'
                     : 'bg-[#EFE6D8] text-[#8C827A]'
@@ -437,7 +443,7 @@ export const RegisterPage: React.FC = () => {
         {step === 1 && (
           <div className="space-y-6 animate-in fade-in duration-200">
             <div className="text-center space-y-1.5">
-              <h1 className="text-2xl sm:text-3xl font-black text-[#1F1A17] tracking-tight">
+              <h1 className="text-2xl sm:text-3xl font-semibold text-[#1F1A17] tracking-tight">
                 Find Your College
               </h1>
               <p className="text-xs sm:text-sm text-[#6B625A]">
@@ -450,7 +456,7 @@ export const RegisterPage: React.FC = () => {
               <div className="p-4 rounded-3xl bg-gradient-to-r from-[#FFF8EC] to-[#FFF3C4] border-2 border-[#FFD966] space-y-4">
                 <div className="flex items-center justify-between gap-3">
                   <div className="flex items-center gap-3 min-w-0">
-                    <div className="w-12 h-12 rounded-2xl bg-[#FF7A1A] text-white flex items-center justify-center font-black text-sm shrink-0 shadow-sm">
+                    <div className="w-12 h-12 rounded-2xl bg-[#FF7A1A] text-white flex items-center justify-center font-semibold text-sm shrink-0 shadow-sm">
                       <School className="w-6 h-6" />
                     </div>
                     <div className="min-w-0">
@@ -541,7 +547,7 @@ export const RegisterPage: React.FC = () => {
 
                 {/* Dropdown Menu */}
                 {isDropdownOpen && (
-                  <div className="absolute top-full left-0 right-0 mt-2 bg-white rounded-3xl border-2 border-[#EFE6D8] shadow-2xl z-50 overflow-hidden divide-y divide-[#F2E7D7] max-h-96 flex flex-col">
+                  <div className="absolute top-full left-0 right-0 mt-2 bg-white rounded-3xl border border-[#E8DFD3] shadow-2xl z-50 overflow-hidden divide-y divide-[#F2E7D7] max-h-96 flex flex-col">
                     {/* Loading State */}
                     {isSearching && (
                       <div className="p-4 flex items-center justify-center gap-2 text-xs font-bold text-[#8C6500]">
@@ -581,7 +587,7 @@ export const RegisterPage: React.FC = () => {
                               }`}
                             >
                               <div className="min-w-0 flex items-center gap-2.5">
-                                <div className="w-8 h-8 rounded-xl bg-[#FFF3C4] text-[#8C6500] font-black text-xs flex items-center justify-center shrink-0">
+                                <div className="w-8 h-8 rounded-xl bg-[#FFF3C4] text-[#8C6500] font-semibold text-xs flex items-center justify-center shrink-0">
                                   {col.shortName.slice(0, 3)}
                                 </div>
                                 <div className="min-w-0">
@@ -690,7 +696,7 @@ export const RegisterPage: React.FC = () => {
         {step === 2 && (
           <form onSubmit={handleCreateAccountSubmit} className="space-y-5 animate-in fade-in duration-200">
             <div className="text-center space-y-1">
-              <h1 className="text-2xl sm:text-3xl font-black text-[#1F1A17] tracking-tight">
+              <h1 className="text-2xl sm:text-3xl font-semibold text-[#1F1A17] tracking-tight">
                 Create Your Account
               </h1>
               <p className="text-xs sm:text-sm text-[#6B625A]">
@@ -825,7 +831,7 @@ export const RegisterPage: React.FC = () => {
               <div className="w-12 h-12 mx-auto rounded-2xl bg-gradient-to-tr from-[#FF7A1A] to-[#FFC72C] flex items-center justify-center text-white shadow-md shadow-[#FF7A1A]/30">
                 <Mail className="w-6 h-6" />
               </div>
-              <h1 className="text-2xl sm:text-3xl font-black text-[#1F1A17] tracking-tight">
+              <h1 className="text-2xl sm:text-3xl font-semibold text-[#1F1A17] tracking-tight">
                 Verify Your Student Email
               </h1>
               <p className="text-xs sm:text-sm text-[#6B625A]">
@@ -849,7 +855,7 @@ export const RegisterPage: React.FC = () => {
                     value={digit}
                     onChange={(e) => handleOtpBoxChange(idx, e.target.value)}
                     onKeyDown={(e) => handleOtpKeyDown(idx, e)}
-                    className={`w-11 h-14 sm:w-12 sm:h-16 text-center text-2xl font-black rounded-2xl border transition-all duration-200 shadow-xs outline-none focus:outline-none ${
+                    className={`w-11 h-14 sm:w-12 sm:h-16 text-center text-2xl font-semibold rounded-2xl border transition-all duration-200 shadow-xs outline-none focus:outline-none ${
                       otpError
                         ? 'border-[#E5383B] bg-[#FDE8E8] text-[#9B1C1C] focus:border-[#E5383B] focus:ring-4 focus:ring-[#E5383B]/[0.18]'
                         : digit
@@ -872,7 +878,7 @@ export const RegisterPage: React.FC = () => {
               {isVerifiedSuccess && (
                 <div className="p-3 rounded-2xl bg-[#DEF7EC] border border-[#84E1BC] text-xs text-[#03543F] flex items-center gap-2 font-bold animate-in fade-in">
                   <CheckCircle2 className="w-4 h-4 text-[#0E9F6E] shrink-0" />
-                  <span>Verification successful! Launching your Campus Mart experience...</span>
+                  <span>Verification successful! Launching your UniOLX experience...</span>
                 </div>
               )}
 
@@ -883,7 +889,7 @@ export const RegisterPage: React.FC = () => {
                   <span>
                     Expires in:{' '}
                     <strong className="text-[#1F1A17]">
-                      0:{expirySeconds.toString().padStart(2, '0')}
+                      {Math.floor(expirySeconds / 60)}:{(expirySeconds % 60).toString().padStart(2, '0')}
                     </strong>
                   </span>
                 </div>
@@ -914,7 +920,7 @@ export const RegisterPage: React.FC = () => {
                 disabled={isVerifiedSuccess}
                 icon={<ArrowRight className="w-5 h-5" />}
               >
-                Verify & Enter Campus Mart
+                Verify & Enter UniOLX
               </Button>
             </form>
           </div>
@@ -922,7 +928,7 @@ export const RegisterPage: React.FC = () => {
 
         {/* Footer Login Link */}
         <div className="pt-4 border-t border-[#F2E7D7] text-center text-xs text-[#6B625A]">
-          <span>Already registered on Campus Mart? </span>
+          <span>Already registered on UniOLX? </span>
           <Link to="/login" className="text-[#FF7A1A] font-extrabold hover:underline">
             Login
           </Link>
