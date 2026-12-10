@@ -6,7 +6,7 @@
 
 **The AI-powered, college-only marketplace where students buy and sell second-hand stuff, safely, on their own campus.**
 
-![Status](https://img.shields.io/badge/status-in%20development-FF7A1A?style=for-the-badge)
+
 ![Frontend](https://img.shields.io/badge/frontend-React%20%2B%20TypeScript-FFC72C?style=for-the-badge&labelColor=1F1A17)
 ![Backend](https://img.shields.io/badge/backend-FastAPI%20%2B%20PostgreSQL-E5383B?style=for-the-badge)
 
